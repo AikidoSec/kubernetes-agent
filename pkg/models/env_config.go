@@ -16,6 +16,7 @@ type EnvironmentConfig struct {
 	RuntimeDetectionEnabled     bool
 	RuntimeDetectionPort        int
 	FalcoDaemonSetName          string
+	MetadataTransforms          MetadataTransforms
 }
 
 // IsSBOMCollectorDisabledInCharts returns true only when the charts explicitly disable the SBOM collector.
