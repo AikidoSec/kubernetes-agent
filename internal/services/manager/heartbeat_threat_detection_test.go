@@ -25,7 +25,6 @@ type heartbeatTestSetup struct {
 	setupFailed           bool
 	initiallyEnabled      bool
 	initialRules          []string
-	initialExceptions     []models.ThreatDetectionException
 	initialEmbeddedRules  string // pre-seeded value of 01-threat-detection-rules.yaml
 	initialExceptionsYAML string // pre-seeded value of 02-threat-detection-exceptions.yaml
 	initialRulesOverride  string // pre-seeded value of rules-override.yaml
@@ -49,7 +48,7 @@ func newServiceForHeartbeatTest(t *testing.T, setup heartbeatTestSetup) (*Servic
 		&corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Name: "kubernetes-agent-falco-rules", Namespace: testNamespace},
 			Data: map[string]string{
-				"01-threat-detection-rules.yaml": setup.initialEmbeddedRules,
+				"01-threat-detection-rules.yaml":      setup.initialEmbeddedRules,
 				"02-threat-detection-exceptions.yaml": setup.initialExceptionsYAML,
 			},
 		},
@@ -64,7 +63,6 @@ func newServiceForHeartbeatTest(t *testing.T, setup heartbeatTestSetup) (*Servic
 	state.SetRuntimeDetectionSetupFailed(setup.setupFailed)
 	state.SetThreatDetectionEnabled(setup.initiallyEnabled)
 	state.SetEnabledThreatRules(setup.initialRules)
-	state.SetThreatDetectionExceptions(setup.initialExceptions)
 
 	svc := &Service{
 		AgentState:          state,
@@ -94,6 +92,66 @@ func daemonSetRestarted(t *testing.T, client *fake.Clientset) bool {
 }
 
 func ptrOf[T any](v T) *T { return &v }
+
+func TestHandleThreatDetectionHeartbeatVersionedDefaults(t *testing.T) {
+	ctx := context.Background()
+	setup := heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: true}
+	svc, client := newServiceForHeartbeatTest(t, setup)
+	rule := "Read sensitive file untrusted"
+	exception := func(id int64, name string) models.ThreatDetectionException {
+		return models.ThreatDetectionException{
+			ID: id, Name: name, RuleNames: []string{rule},
+			Conditions: []models.ExceptionCondition{{Field: "proc.name", Operator: "=", Value: name}},
+		}
+	}
+	current := exception(-1, "current-default")
+	stale := exception(-1, "stale-default")
+	account := exception(1, "account-exception")
+
+	handle := func(customer *[]models.ThreatDetectionException, defaults *models.VersionedThreatExceptions) {
+		svc.handleThreatDetectionHeartbeat(ctx, models.ThreatDetectionHeartbeat{
+			Enabled: true, Exceptions: customer, DefaultExceptions: defaults,
+		})
+	}
+	assertConfig := func(exceptions ...models.ThreatDetectionException) {
+		t.Helper()
+		got := getCMKey(t, client, svc.GetFalcoRulesConfigMapName(), threatDetectionExceptionsKey)
+		if want := buildExceptionsYAML(exceptions); got != want {
+			t.Fatalf("exceptions config = %q, want %q", got, want)
+		}
+	}
+	handle(ptrOf([]models.ThreatDetectionException{}), &models.VersionedThreatExceptions{
+		Version: 2, Exceptions: []models.ThreatDetectionException{current},
+	})
+	assertConfig(current)
+
+	// A fresh agent must still reject stale defaults, but accept the account exception.
+	fresh, _ := newServiceForHeartbeatTest(t, setup)
+	fresh.kubernetesClientSet = client
+	svc = fresh
+	handle(ptrOf([]models.ThreatDetectionException{account}), &models.VersionedThreatExceptions{
+		Version: 1, Exceptions: []models.ThreatDetectionException{stale},
+	})
+	assertConfig(account, current)
+
+	// A version-only change should not restart Falco.
+	client.ClearActions()
+	handle(nil, &models.VersionedThreatExceptions{
+		Version: 3, Exceptions: []models.ThreatDetectionException{current},
+	})
+	assertConfig(account, current)
+	for _, action := range client.Actions() {
+		if action.Matches("update", "daemonsets") {
+			t.Fatal("version-only change restarted Falco")
+		}
+	}
+
+	// A failed customer read still allows a defaults update, using the last known customer list.
+	handle(nil, &models.VersionedThreatExceptions{
+		Version: 4, Exceptions: []models.ThreatDetectionException{},
+	})
+	assertConfig(account)
+}
 
 func TestHandleThreatDetectionHeartbeat(t *testing.T) {
 	ruleA := "Read sensitive file untrusted"
@@ -134,9 +192,9 @@ func TestHandleThreatDetectionHeartbeat(t *testing.T) {
 			wantRestarted: false,
 		},
 		{
-			name:  "enabling (false→true): writes embedded rules, rebuilds override, restarts",
-			setup: heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: false},
-			td:    models.ThreatDetectionHeartbeat{Enabled: true, Rules: ptrOf([]string{ruleA})},
+			name:                      "enabling (false→true): writes embedded rules, rebuilds override, restarts",
+			setup:                     heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: false},
+			td:                        models.ThreatDetectionHeartbeat{Enabled: true, Rules: ptrOf([]string{ruleA})},
 			wantEnabled:               true,
 			wantRules:                 []string{ruleA},
 			wantRestarted:             true,
@@ -148,7 +206,6 @@ func TestHandleThreatDetectionHeartbeat(t *testing.T) {
 				chartsEnabled:         true,
 				initiallyEnabled:      true,
 				initialRules:          []string{ruleA},
-				initialExceptions:     []models.ThreatDetectionException{{ID: 1, Name: "ex", RuleNames: []string{ruleA}, Conditions: []models.ExceptionCondition{{Field: "proc.name", Operator: "=", Value: "myapp"}}}},
 				initialEmbeddedRules:  "existing rules content",
 				initialExceptionsYAML: "existing exceptions content",
 			},
@@ -266,9 +323,6 @@ func TestHandleThreatDetectionHeartbeat(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if tt.setup.initialRules == nil {
 				tt.setup.initialRules = []string{}
-			}
-			if tt.setup.initialExceptions == nil {
-				tt.setup.initialExceptions = []models.ThreatDetectionException{}
 			}
 
 			svc, fakeClient := newServiceForHeartbeatTest(t, tt.setup)

@@ -104,7 +104,6 @@ func NewEmptyAgentState() *AgentState {
 		monitoredResources:         make([]string, 0),
 		imageMirrorMappings:        make(map[string]string),
 		enabledThreatRules:         make([]string, 0),
-		threatDetectionExceptions:  make([]ThreatDetectionException, 0),
 		collectorImageReservations: make(map[string]time.Time),
 		mu:                         sync.Mutex{},
 	}

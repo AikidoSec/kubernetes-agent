@@ -16,6 +16,8 @@ const (
 	threatDetectionExceptionsKey = "02-threat-detection-exceptions.yaml"
 )
 
+const defaultThreatExceptionsAnnotation = "aikido.io/default-threat-exceptions"
+
 func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.ThreatDetectionHeartbeat) {
 	wasEnabled := s.IsThreatDetectionEnabled()
 	nowEnabled := td.Enabled
@@ -52,8 +54,8 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 		if err := s.rebuildFalcoRulesConfig(ctx); err != nil {
 			s.logger.ReportError(ctx, err, "error clearing threat detection rules override from configmap", "managerError")
 		}
-		s.SetThreatDetectionExceptions([]models.ThreatDetectionException{})
-		if err := s.rebuildFalcoExceptionsConfig(ctx); err != nil {
+		s.SetThreatDetectionExceptions(nil)
+		if _, err := s.rebuildFalcoExceptionsConfig(ctx, nil); err != nil {
 			s.logger.ReportError(ctx, err, "error clearing threat detection exceptions from configmap", "managerError")
 		}
 		if err := s.restartDaemonSet(ctx, s.GetFalcoDaemonSetName()); err != nil {
@@ -68,10 +70,7 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 
 	// null means the server could not load rules/exceptions — keep current state unchanged.
 	newEnabledRules := td.Rules
-	newExceptions := td.Exceptions
-
 	rulesChanged := rulesChangedFromHeartbeat(s.GetEnabledThreatRules(), newEnabledRules)
-	exceptionsChanged := exceptionsChangedFromHeartbeat(s.GetThreatDetectionExceptions(), newExceptions)
 
 	if rulesChanged {
 		s.logger.LogInfo("threat detection rules changed from heartbeat response", "current rules", s.GetEnabledThreatRules(), "new rules", *newEnabledRules)
@@ -80,12 +79,13 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 		}
 	}
 
-	if exceptionsChanged {
-		s.logger.LogInfo("threat detection exceptions changed from heartbeat response")
-		s.SetThreatDetectionExceptions(*newExceptions)
-		if err := s.rebuildFalcoExceptionsConfig(ctx); err != nil {
-			s.logger.ReportError(ctx, err, "error updating threat detection exceptions", "managerError")
-		}
+	if td.Exceptions != nil {
+		s.SetThreatDetectionExceptions(*td.Exceptions)
+	}
+
+	exceptionsChanged, err := s.rebuildFalcoExceptionsConfig(ctx, td.DefaultExceptions)
+	if err != nil {
+		s.logger.ReportError(ctx, err, "error updating threat detection exceptions", "managerError")
 	}
 
 	if rulesChanged || exceptionsChanged {
@@ -135,14 +135,4 @@ func rulesChangedFromHeartbeat(current []string, next *[]string) bool {
 		return false
 	}
 	return !slices.Equal(current, *next)
-}
-
-// exceptionsChangedFromHeartbeat decides whether the exceptions list should be rewritten.
-// next == nil means the server couldn't load exceptions this beat — keep current state.
-// Otherwise rewrite only if the lists differ.
-func exceptionsChangedFromHeartbeat(current []models.ThreatDetectionException, next *[]models.ThreatDetectionException) bool {
-	if next == nil {
-		return false
-	}
-	return !slices.EqualFunc(current, *next, models.ThreatDetectionExceptionEqual)
 }
