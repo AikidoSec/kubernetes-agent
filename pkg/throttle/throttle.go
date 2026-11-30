@@ -1,0 +1,117 @@
+// Package throttle caps how often one rule fires for one workload, so a noisy rule can't flood
+// ingest and the dashboard while every rule + workload row still gets fresh detections.
+package throttle
+
+import (
+	"log/slog"
+	"sync"
+	"time"
+)
+
+const sweepInterval = time.Minute
+
+type Options struct {
+	// Burst is how many events a rule + workload may send at once after a quiet period.
+	Burst int
+	// RefillEvery is how often one more event is allowed once the burst is spent.
+	RefillEvery time.Duration
+	// MaxKeys bounds memory; events for new keys above it pass through untracked.
+	MaxKeys int
+}
+
+var DefaultOptions = Options{Burst: 10, RefillEvery: time.Minute, MaxKeys: 50_000}
+
+type bucketKey struct {
+	rule     string
+	workload string
+}
+
+type bucket struct {
+	tokens    float64
+	updatedAt time.Time
+}
+
+type Throttler struct {
+	logger      *slog.Logger
+	opts        Options
+	mu          sync.Mutex
+	buckets     map[bucketKey]*bucket
+	lastSweepAt time.Time
+	// counted between sweeps and logged as one summary, instead of a line per event
+	dropped   int
+	untracked int
+}
+
+func New(logger *slog.Logger, opts Options) *Throttler {
+	return &Throttler{logger: logger, opts: opts, buckets: make(map[bucketKey]*bucket)}
+}
+
+// Allow reports whether an event of rule for the workload described by hostname and output
+// fields may be sent.
+func (t *Throttler) Allow(now time.Time, rule, hostname string, outputFields map[string]any) bool {
+	key := bucketKey{rule: rule, workload: workloadKey(hostname, outputFields)}
+
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sweepIfDue(now)
+
+	b, ok := t.buckets[key]
+	if !ok {
+		// fail open: losing signal is worse than the memory, and ingest still rate limits per source
+		if len(t.buckets) >= t.opts.MaxKeys {
+			t.untracked++
+			return true
+		}
+		b = &bucket{tokens: float64(t.opts.Burst), updatedAt: now}
+		t.buckets[key] = b
+	}
+	b.tokens = t.refilled(b, now)
+	b.updatedAt = now
+
+	if b.tokens < 1 {
+		t.dropped++
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+func (t *Throttler) refilled(b *bucket, now time.Time) float64 {
+	elapsed := max(0, now.Sub(b.updatedAt))
+	return min(float64(t.opts.Burst), b.tokens+float64(elapsed)/float64(t.opts.RefillEvery))
+}
+
+// A full bucket behaves exactly like a missing one, so dropping it bounds memory to active keys.
+func (t *Throttler) sweepIfDue(now time.Time) {
+	if now.Sub(t.lastSweepAt) < sweepInterval {
+		return
+	}
+	t.lastSweepAt = now
+	for key, b := range t.buckets {
+		if t.refilled(b, now) >= float64(t.opts.Burst) {
+			delete(t.buckets, key)
+		}
+	}
+	if t.dropped > 0 || t.untracked > 0 {
+		t.logger.Info("throttled noisy threat detections",
+			"dropped", t.dropped, "untracked_over_key_cap", t.untracked, "tracked_keys", len(t.buckets))
+	}
+	t.dropped = 0
+	t.untracked = 0
+}
+
+// Same grain as endpoint-server-ingest's workload_id, so one bucket maps to one dashboard row.
+func workloadKey(hostname string, outputFields map[string]any) string {
+	if podName := stringField(outputFields, "k8s.pod.name"); podName != "" {
+		return "pod/" + stringField(outputFields, "k8s.ns.name") + "/" + podName
+	}
+	if containerID := stringField(outputFields, "container.id"); containerID != "" && containerID != "host" {
+		return "container/" + containerID
+	}
+	return "host/" + hostname
+}
+
+func stringField(fields map[string]any, name string) string {
+	value, _ := fields[name].(string)
+	return value
+}
