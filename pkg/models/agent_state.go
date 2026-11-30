@@ -1,6 +1,7 @@
 package models
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -42,6 +43,8 @@ type AgentState struct {
 	falcoVersion                  string
 
 	collectorImageReservations map[string]time.Time
+
+	threatRulesCount map[string]int
 
 	mu sync.Mutex
 }
@@ -106,6 +109,7 @@ func NewEmptyAgentState() *AgentState {
 		enabledThreatRules:         make([]string, 0),
 		threatDetectionExceptions:  make([]ThreatDetectionException, 0),
 		collectorImageReservations: make(map[string]time.Time),
+		threatRulesCount:           make(map[string]int),
 		mu:                         sync.Mutex{},
 	}
 }
@@ -484,4 +488,28 @@ func (a *AgentState) CleanupCollectorReservedImages() {
 			delete(a.collectorImageReservations, imageKey)
 		}
 	}
+}
+
+func (a *AgentState) IncrementThreatRuleCount(rule string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.threatRulesCount[rule]++
+}
+
+func (a *AgentState) ResetThreatRulesCount() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.threatRulesCount = make(map[string]int)
+}
+
+func (a *AgentState) GetThreatRulesCount() map[string]int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	countCopy := make(map[string]int)
+	maps.Copy(countCopy, a.threatRulesCount)
+
+	return countCopy
 }

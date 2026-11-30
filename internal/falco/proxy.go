@@ -161,6 +161,8 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 		p.LogWarning(fmt.Errorf("rule %q fired with no aikido: routing tag — event will not be forwarded", event.Rule), "misconfigured rule detected")
 	}
 
+	p.IncrementThreatRuleCount(event.Rule)
+
 	for _, route := range p.routes {
 		if !slices.Contains(event.Tags, route.Tag) {
 			p.LogInfo("event skipped: tag not matched", "rule", event.Rule, "event_tags", event.Tags, "route_tag", route.Tag)
