@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"net/http"
 	"sync"
 	"time"
@@ -42,7 +41,7 @@ type BatchClient struct {
 	compressionEnabled bool
 	// semaphore to bound concurrent HTTP sends
 	maxConcurrentRequests chan struct{}
-maxSendAttempts       int
+	maxSendAttempts       int
 	// API token used for authentication
 	apiToken         string
 	heartbeatService *heartbeat.Service
@@ -209,19 +208,7 @@ func (c *BatchClient) flush() {
 			c.sendWG.Done()
 		}()
 
-		for attempt := 1; ; attempt++ {
-			if err := c.send(payload); err == nil {
-				return
-			} else {
-				if attempt == 1 {
-					c.logger.Error("error sending request", "attempt", attempt, "error", err)
-				}
-
-				// Exponential backoff with jitter
-				d := rand.IntN(min(5, attempt)) * 5
-				time.Sleep(time.Duration(d) * time.Second)
-			}
-		}
+		c.sendWithRetries(payload)
 	}()
 }
 
@@ -278,7 +265,11 @@ func (c *BatchClient) send(events []any) error {
 	}()
 
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("received non-200 response: %s", resp.Status)
+		return &statusError{
+			status:     resp.Status,
+			statusCode: resp.StatusCode,
+			retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()),
+		}
 	}
 
 	return nil
