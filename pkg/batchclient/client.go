@@ -25,6 +25,8 @@ type ClientOptions struct {
 	CompressionEnabled    bool
 	Token                 string
 	HeartbeatService      *heartbeat.Service
+	MaxSendAttempts       int
+	BufferSize            int
 }
 
 type BatchClient struct {
@@ -40,6 +42,7 @@ type BatchClient struct {
 	compressionEnabled bool
 	// semaphore to bound concurrent HTTP sends
 	maxConcurrentRequests chan struct{}
+maxSendAttempts       int
 	// API token used for authentication
 	apiToken         string
 	heartbeatService *heartbeat.Service
@@ -69,6 +72,11 @@ func NewBatchClient(logger *slog.Logger, o ClientOptions) (*BatchClient, error) 
 		return nil, fmt.Errorf("maxConcurrentRequestsCount must be a positive integer")
 	}
 
+	bufferSize := o.BufferSize
+	if bufferSize == 0 {
+		bufferSize = o.MaxBatch * 10
+	}
+
 	tr, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, fmt.Errorf("default HTTP transport is not *http.Transport")
@@ -88,10 +96,11 @@ func NewBatchClient(logger *slog.Logger, o ClientOptions) (*BatchClient, error) 
 		maxBatch:              o.MaxBatch,
 		flushEvery:            o.FlushEvery,
 		batch:                 make([]any, 0, o.MaxBatch),
-		eventsCh:              make(chan any, o.MaxBatch*10),
+		eventsCh:              make(chan any, bufferSize),
 		maxConcurrentRequests: make(chan struct{}, o.MaxConcurrentRequests),
 		doneCh:                make(chan struct{}),
 		compressionEnabled:    o.CompressionEnabled,
+		maxSendAttempts:       o.MaxSendAttempts,
 		mu:                    sync.Mutex{},
 	}
 

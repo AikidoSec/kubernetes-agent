@@ -219,9 +219,11 @@ func main() {
 			}
 			threatBatchClient, err := batchclient.NewBatchClient(l, batchclient.ClientOptions{
 				Endpoint:              cfg.RuntimeDetectionEndpoint + "/infra/v1/threats",
-				MaxBatch:              1000,
+				MaxBatch:              100, // at most ingest's per-instance burst, so a batch from a full bucket is never cut
 				FlushEvery:            time.Second * 10,
 				MaxConcurrentRequests: 5,
+				MaxSendAttempts:       5,
+				BufferSize:            10_000,
 				CompressionEnabled:    true,
 				Token:                 cfg.APIToken,
 				HeartbeatService:      heartbeatService,
