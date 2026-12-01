@@ -229,6 +229,9 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 		}
 	}
 
+	threatRulesCount := s.GetThreatRulesCount()
+	s.ResetThreatRulesCount()
+
 	resp, err := s.heartbeatService.SendHeartbeat(ctx, models.HeartbeatPayload{
 		AgentVersion:       agentVersion,
 		CollectorVersion:   sbomCollectorVersion,
@@ -238,6 +241,7 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 		HelmChartsVersion:  helmChartsVersion,
 		AgentPodName:       s.GetAgentPodName(),
 		AgentNamespace:     s.GetAgentNamespace(),
+		ThreatRulesCount:   threatRulesCount,
 	})
 	if err != nil {
 		s.logger.ReportError(ctx, err, "error sending heartbeat", "managerError")
@@ -344,10 +348,10 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	}
 
 	// In case no hash is being received through the heartbeat, assume the cache has not changed to prevent pulling the cache from the cloud after every heartbeat
-	if s.IsSBOMCollectorEnabled() && resp.ImageCacheHash != nil {
+	if s.IsSBOMCollectorEnabled() && resp.ImageCacheHashV2 != nil {
 		if hash, err := s.scannedImagesCache.CalculateHash(); err != nil {
 			s.logger.ReportError(ctx, err, "error calculating cache hash", "managerError")
-		} else if hash != *resp.ImageCacheHash {
+		} else if hash != *resp.ImageCacheHashV2 {
 			collectorScannedImages, err := s.listCollectorScannedImages(ctx)
 			if err != nil {
 				s.logger.ReportError(ctx, err, "error listing scanned images from sbom collector", "managerError")
@@ -520,11 +524,14 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 
 	// Initialize the HTTP server that communicates with other components (e.g. the SBOM collector)
 	s.SetSBOMCollectorEnabled(hb.Cluster.SBOMCollectorEnabled)
-	go func() {
-		if err := internalhttp.ListenAndServe(ctx, s.logger.GetLogger(), environmentConfig.APIPort, sbomController); err != nil {
-			s.logger.ReportError(ctx, err, "error starting sbom controller", "managerError")
-		}
-	}()
+	// The server exposes the API token without authentication, so it must not run when no collector can be deployed.
+	if !environmentConfig.IsSBOMCollectorDisabledInCharts() {
+		go func() {
+			if err := internalhttp.ListenAndServe(ctx, s.logger.GetLogger(), environmentConfig.APIPort, sbomController); err != nil {
+				s.logger.ReportError(ctx, err, "error starting sbom controller", "managerError")
+			}
+		}()
+	}
 
 	if environmentConfig.SBOMCollectorEnabled == nil {
 		environmentConfig.SBOMCollectorEnabled = &hb.Cluster.SBOMCollectorEnabled

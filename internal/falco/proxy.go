@@ -34,7 +34,7 @@ type Route struct {
 	// skipped. A nil IsEnabled means the route is always active.
 	IsEnabled func() bool
 	// ShouldSkip is an optional per-route filter applied after the common
-	// namespace filter. Return true to drop the event for this route.
+	// drop filter. Return true to drop the event for this route.
 	ShouldSkip func(Event) bool
 }
 
@@ -163,6 +163,8 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 	// Resolve target routes before redacting so unroutable events never trigger
 	// the (CPU-expensive) secret scan.
 	var targets []Route
+	p.IncrementThreatRuleCount(event.Rule)
+
 	for _, route := range p.routes {
 		if !slices.Contains(event.Tags, route.Tag) {
 			p.LogInfo("event skipped: tag not matched", "rule", event.Rule, "event_tags", event.Tags, "route_tag", route.Tag)
@@ -241,22 +243,6 @@ func (p *Proxy) shouldDrop(event Event) bool {
 		if repo, ok := v.(string); ok && slices.Contains(p.ignoredImageRepositories, repo) {
 			return true
 		}
-	}
-
-	nsI, ok := event.OutputFields["k8s.ns.name"]
-	if !ok {
-		return false
-	}
-	ns, ok := nsI.(string)
-	if !ok {
-		return false
-	}
-	if slices.Contains(p.GetExcludedNamespaces(), ns) {
-		return true
-	}
-	includedNamespaces := p.GetIncludedNamespaces()
-	if len(includedNamespaces) > 0 && !slices.Contains(includedNamespaces, ns) {
-		return true
 	}
 	return false
 }
