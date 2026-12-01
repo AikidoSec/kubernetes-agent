@@ -229,6 +229,9 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 		}
 	}
 
+	threatRulesCount := s.GetThreatRulesCount()
+	s.ResetThreatRulesCount()
+
 	resp, err := s.heartbeatService.SendHeartbeat(ctx, models.HeartbeatPayload{
 		AgentVersion:       agentVersion,
 		CollectorVersion:   sbomCollectorVersion,
@@ -238,6 +241,7 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 		HelmChartsVersion:  helmChartsVersion,
 		AgentPodName:       s.GetAgentPodName(),
 		AgentNamespace:     s.GetAgentNamespace(),
+		ThreatRulesCount:   threatRulesCount,
 	})
 	if err != nil {
 		s.logger.ReportError(ctx, err, "error sending heartbeat", "managerError")
