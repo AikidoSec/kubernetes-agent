@@ -229,6 +229,9 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 		}
 	}
 
+	threatRulesCount := s.GetThreatRulesCount()
+	s.ResetThreatRulesCount()
+
 	resp, err := s.heartbeatService.SendHeartbeat(ctx, models.HeartbeatPayload{
 		AgentVersion:       agentVersion,
 		CollectorVersion:   sbomCollectorVersion,
@@ -238,13 +241,12 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 		HelmChartsVersion:  helmChartsVersion,
 		AgentPodName:       s.GetAgentPodName(),
 		AgentNamespace:     s.GetAgentNamespace(),
-		ThreatRulesCount:   s.GetThreatRulesCount(),
+		ThreatRulesCount:   threatRulesCount,
 	})
 	if err != nil {
 		s.logger.ReportError(ctx, err, "error sending heartbeat", "managerError")
 		return models.HeartbeatResponse{}, err
 	}
-	s.ResetThreatRulesCount()
 
 	// If the token has changed, update it in the service, output clients and in the agent Kubernetes secret
 	if s.GetAPIToken() != resp.Token && resp.Token != "" {
