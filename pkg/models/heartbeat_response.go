@@ -8,9 +8,15 @@ import (
 )
 
 type ThreatDetectionHeartbeat struct {
-	Enabled    bool                        `json:"enabled"`
-	Rules      *[]string                   `json:"rules"`
-	Exceptions *[]ThreatDetectionException `json:"exceptions"`
+	Enabled           bool                        `json:"enabled"`
+	Rules             *[]string                   `json:"rules"`
+	Exceptions        *[]ThreatDetectionException `json:"exceptions"`
+	DefaultExceptions *VersionedThreatExceptions  `json:"default_exceptions,omitempty"`
+}
+
+type VersionedThreatExceptions struct {
+	Version    int64                      `json:"version"`
+	Exceptions []ThreatDetectionException `json:"exceptions"`
 }
 
 type HeartbeatResponse struct {

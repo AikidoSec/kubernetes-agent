@@ -599,7 +599,7 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 			s.logger.ReportError(ctx, err, "error updating enabled threat detection rules", "managerError")
 		}
 
-		if err := s.rebuildFalcoExceptionsConfig(ctx); err != nil {
+		if _, err := s.rebuildFalcoExceptionsConfig(ctx, hb.ThreatDetection.DefaultExceptions); err != nil {
 			s.logger.ReportError(ctx, err, "error updating threat detection exceptions", "managerError")
 		}
 
