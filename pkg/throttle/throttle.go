@@ -3,6 +3,7 @@
 package throttle
 
 import (
+	"hash/maphash"
 	"log/slog"
 	"sync"
 	"time"
@@ -23,7 +24,7 @@ var DefaultOptions = Options{Burst: 10, RefillEvery: time.Minute, MaxKeys: 50_00
 
 type bucketKey struct {
 	rule     string
-	workload string
+	workload uint64
 }
 
 type bucket struct {
@@ -34,6 +35,7 @@ type bucket struct {
 type Throttler struct {
 	logger      *slog.Logger
 	opts        Options
+	seed        maphash.Seed
 	mu          sync.Mutex
 	buckets     map[bucketKey]*bucket
 	lastSweepAt time.Time
@@ -43,7 +45,9 @@ type Throttler struct {
 }
 
 func New(logger *slog.Logger, opts Options) *Throttler {
-	throttler := &Throttler{logger: logger, opts: opts, buckets: make(map[bucketKey]*bucket)}
+	throttler := &Throttler{
+		logger: logger, opts: opts, seed: maphash.MakeSeed(), buckets: make(map[bucketKey]*bucket),
+	}
 	// refilled divides by it, and a zero would silently turn the throttle off
 	if throttler.opts.RefillEvery <= 0 {
 		throttler.opts.RefillEvery = DefaultOptions.RefillEvery
@@ -54,7 +58,7 @@ func New(logger *slog.Logger, opts Options) *Throttler {
 // Allow reports whether an event of rule for the workload described by hostname and output
 // fields may be sent.
 func (t *Throttler) Allow(now time.Time, rule, hostname string, outputFields map[string]any) bool {
-	key := bucketKey{rule: rule, workload: workloadKey(hostname, outputFields)}
+	key := bucketKey{rule: rule, workload: maphash.String(t.seed, workloadKey(hostname, outputFields))}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()

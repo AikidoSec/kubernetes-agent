@@ -2,6 +2,7 @@ package throttle
 
 import (
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 )
@@ -44,6 +45,20 @@ func TestAllowKeepsRuleAndWorkloadIndependent(t *testing.T) {
 	}
 	if !throttler.Allow(start, "rule", "other-node", nil) {
 		t.Fatal("another host was throttled")
+	}
+}
+
+func TestAllowTellsLongNamesApartByTheirEnd(t *testing.T) {
+	throttler := newThrottler(Options{Burst: 1, RefillEvery: time.Minute, MaxKeys: 10})
+	prefix := strings.Repeat("x", 4096)
+
+	throttler.Allow(start, "rule", "node", pod(prefix+"a"))
+
+	if !throttler.Allow(start, "rule", "node", pod(prefix+"b")) {
+		t.Fatal("a workload was throttled because of another with the same long prefix")
+	}
+	if throttler.Allow(start, "rule", "node", pod(prefix+"a")) {
+		t.Fatal("the same long name was not throttled")
 	}
 }
 
