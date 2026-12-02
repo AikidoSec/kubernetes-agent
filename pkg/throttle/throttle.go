@@ -43,7 +43,12 @@ type Throttler struct {
 }
 
 func New(logger *slog.Logger, opts Options) *Throttler {
-	return &Throttler{logger: logger, opts: opts, buckets: make(map[bucketKey]*bucket)}
+	throttler := &Throttler{logger: logger, opts: opts, buckets: make(map[bucketKey]*bucket)}
+	// refilled divides by it, and a zero would silently turn the throttle off
+	if throttler.opts.RefillEvery <= 0 {
+		throttler.opts.RefillEvery = DefaultOptions.RefillEvery
+	}
+	return throttler
 }
 
 // Allow reports whether an event of rule for the workload described by hostname and output
