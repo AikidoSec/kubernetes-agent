@@ -5,8 +5,11 @@ package throttle
 import (
 	"hash/maphash"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
+
+	"aikidoSec.kubernetesAgent/pkg/models"
 )
 
 const sweepInterval = time.Minute
@@ -14,13 +17,13 @@ const sweepInterval = time.Minute
 type Options struct {
 	// Burst is how many events a rule + workload may send at once after a quiet period.
 	Burst int
-	// RefillEvery is how often one more event is allowed once the burst is spent.
-	RefillEvery time.Duration
+	// RefillPerMinute is how many more events are allowed per minute once the burst is spent.
+	RefillPerMinute float64
 	// MaxKeys bounds memory; events for new keys above it pass through untracked.
 	MaxKeys int
 }
 
-var DefaultOptions = Options{Burst: 10, RefillEvery: time.Minute, MaxKeys: 50_000}
+var DefaultOptions = Options{Burst: 10, RefillPerMinute: 1, MaxKeys: 50_000}
 
 type bucketKey struct {
 	rule     string
@@ -48,11 +51,39 @@ func New(logger *slog.Logger, opts Options) *Throttler {
 	throttler := &Throttler{
 		logger: logger, opts: opts, seed: maphash.MakeSeed(), buckets: make(map[bucketKey]*bucket),
 	}
-	// refilled divides by it, and a zero would silently turn the throttle off
-	if throttler.opts.RefillEvery <= 0 {
-		throttler.opts.RefillEvery = DefaultOptions.RefillEvery
+	// without a positive rate a spent bucket would never refill, and the throttle would drop everything
+	if !(throttler.opts.RefillPerMinute > 0) {
+		throttler.opts.RefillPerMinute = DefaultOptions.RefillPerMinute
 	}
 	return throttler
+}
+
+// SetLimits applies new limits to the existing buckets: a raised refill rate counts from the next
+// event, and a lowered burst caps each bucket on its next event.
+func (t *Throttler) SetLimits(burst int, refillPerMinute float64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if burst == t.opts.Burst && refillPerMinute == t.opts.RefillPerMinute {
+		return
+	}
+	t.logger.Info("throttle limits changed", "burst", burst, "refill_per_minute", refillPerMinute,
+		"previous_burst", t.opts.Burst, "previous_refill_per_minute", t.opts.RefillPerMinute)
+	t.opts.Burst = burst
+	t.opts.RefillPerMinute = refillPerMinute
+}
+
+// LimitsFor falls back to the default for each missing or unusable field.
+func LimitsFor(heartbeat models.ThrottleHeartbeat) (burst int, refillPerMinute float64) {
+	burst = DefaultOptions.Burst
+	if heartbeat.Burst != nil && *heartbeat.Burst > 0 {
+		burst = *heartbeat.Burst
+	}
+
+	refillPerMinute = DefaultOptions.RefillPerMinute
+	if heartbeat.RefillPerMinute != nil && *heartbeat.RefillPerMinute > 0 && !math.IsInf(*heartbeat.RefillPerMinute, 1) {
+		refillPerMinute = *heartbeat.RefillPerMinute
+	}
+	return burst, refillPerMinute
 }
 
 // Allow reports whether an event of rule for the workload described by hostname and output
@@ -87,7 +118,7 @@ func (t *Throttler) Allow(now time.Time, rule, hostname string, outputFields map
 
 func (t *Throttler) refilled(b *bucket, now time.Time) float64 {
 	elapsed := max(0, now.Sub(b.updatedAt))
-	return min(float64(t.opts.Burst), b.tokens+float64(elapsed)/float64(t.opts.RefillEvery))
+	return min(float64(t.opts.Burst), b.tokens+elapsed.Minutes()*t.opts.RefillPerMinute)
 }
 
 // A full bucket behaves exactly like a missing one, so dropping it bounds memory to active keys.

@@ -2,9 +2,12 @@ package throttle
 
 import (
 	"log/slog"
+	"math"
 	"strings"
 	"testing"
 	"time"
+
+	"aikidoSec.kubernetesAgent/pkg/models"
 )
 
 var start = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -18,7 +21,7 @@ func pod(name string) map[string]any {
 }
 
 func TestAllowSpendsBurstThenRefills(t *testing.T) {
-	throttler := newThrottler(Options{Burst: 2, RefillEvery: time.Minute, MaxKeys: 10})
+	throttler := newThrottler(Options{Burst: 2, RefillPerMinute: 1, MaxKeys: 10})
 
 	for i, want := range []bool{true, true, false} {
 		if got := throttler.Allow(start, "rule", "node", pod("a")); got != want {
@@ -34,7 +37,7 @@ func TestAllowSpendsBurstThenRefills(t *testing.T) {
 }
 
 func TestAllowKeepsRuleAndWorkloadIndependent(t *testing.T) {
-	throttler := newThrottler(Options{Burst: 1, RefillEvery: time.Minute, MaxKeys: 10})
+	throttler := newThrottler(Options{Burst: 1, RefillPerMinute: 1, MaxKeys: 10})
 	throttler.Allow(start, "rule", "node", pod("a"))
 
 	if !throttler.Allow(start, "rule", "node", pod("b")) {
@@ -49,7 +52,7 @@ func TestAllowKeepsRuleAndWorkloadIndependent(t *testing.T) {
 }
 
 func TestAllowTellsLongNamesApartByTheirEnd(t *testing.T) {
-	throttler := newThrottler(Options{Burst: 1, RefillEvery: time.Minute, MaxKeys: 10})
+	throttler := newThrottler(Options{Burst: 1, RefillPerMinute: 1, MaxKeys: 10})
 	prefix := strings.Repeat("x", 4096)
 
 	throttler.Allow(start, "rule", "node", pod(prefix+"a"))
@@ -62,8 +65,21 @@ func TestAllowTellsLongNamesApartByTheirEnd(t *testing.T) {
 	}
 }
 
+func TestSetLimitsCapsExistingBucketsAtLoweredBurst(t *testing.T) {
+	throttler := newThrottler(Options{Burst: 5, RefillPerMinute: 1, MaxKeys: 10})
+	throttler.Allow(start, "rule", "node", pod("a"))
+
+	throttler.SetLimits(2, 1)
+
+	for i, want := range []bool{true, true, false} {
+		if got := throttler.Allow(start, "rule", "node", pod("a")); got != want {
+			t.Fatalf("event %d: got %v, want %v", i, got, want)
+		}
+	}
+}
+
 func TestAllowFailsOpenAboveKeyCap(t *testing.T) {
-	throttler := newThrottler(Options{Burst: 1, RefillEvery: time.Minute, MaxKeys: 1})
+	throttler := newThrottler(Options{Burst: 1, RefillPerMinute: 1, MaxKeys: 1})
 	throttler.Allow(start, "rule", "node", pod("a"))
 
 	for range 3 {
@@ -74,12 +90,38 @@ func TestAllowFailsOpenAboveKeyCap(t *testing.T) {
 }
 
 func TestSweepDropsRefilledBuckets(t *testing.T) {
-	throttler := newThrottler(Options{Burst: 1, RefillEvery: time.Second, MaxKeys: 10})
+	throttler := newThrottler(Options{Burst: 1, RefillPerMinute: 60, MaxKeys: 10})
 	throttler.Allow(start, "rule", "node", pod("a"))
 
 	throttler.Allow(start.Add(time.Minute), "rule", "node", pod("b"))
 
 	if len(throttler.buckets) != 1 {
 		t.Fatalf("got %d buckets, want only the new one", len(throttler.buckets))
+	}
+}
+
+func TestLimitsFor(t *testing.T) {
+	burst := func(v int) *int { return &v }
+	rate := func(v float64) *float64 { return &v }
+
+	tests := []struct {
+		name          string
+		heartbeat     models.ThrottleHeartbeat
+		wantBurst     int
+		wantPerMinute float64
+	}{
+		{"no overrides use the defaults", models.ThrottleHeartbeat{}, 10, 1},
+		{"a fractional rate refills slower than once a minute", models.ThrottleHeartbeat{Burst: burst(20), RefillPerMinute: rate(0.2)}, 20, 0.2},
+		{"each field falls back on its own", models.ThrottleHeartbeat{Burst: burst(0), RefillPerMinute: rate(6)}, 10, 6},
+		{"a non-positive rate uses the default", models.ThrottleHeartbeat{RefillPerMinute: rate(-1)}, 10, 1},
+		{"an infinite rate uses the default", models.ThrottleHeartbeat{RefillPerMinute: rate(math.Inf(1))}, 10, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotBurst, gotPerMinute := LimitsFor(tt.heartbeat)
+			if gotBurst != tt.wantBurst || gotPerMinute != tt.wantPerMinute {
+				t.Fatalf("got (%d, %v), want (%d, %v)", gotBurst, gotPerMinute, tt.wantBurst, tt.wantPerMinute)
+			}
+		})
 	}
 }

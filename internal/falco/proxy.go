@@ -77,6 +77,16 @@ func (p *Proxy) SetAPIToken(token string) {
 	}
 }
 
+// SetThrottleLimits applies new limits to every route that throttles.
+func (p *Proxy) SetThrottleLimits(burst int, refillPerMinute float64) {
+	for _, r := range p.routes {
+		if r.Throttle == nil {
+			continue
+		}
+		r.Throttle.SetLimits(burst, refillPerMinute)
+	}
+}
+
 // Start integrates with the controller-runtime manager.
 func (p *Proxy) Start(ctx context.Context) error {
 	mux := http.NewServeMux()

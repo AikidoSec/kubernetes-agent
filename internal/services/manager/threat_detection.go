@@ -7,6 +7,7 @@ import (
 
 	"aikidoSec.kubernetesAgent/internal/falco"
 	"aikidoSec.kubernetesAgent/pkg/models"
+	"aikidoSec.kubernetesAgent/pkg/throttle"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -64,6 +65,12 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 
 	if !nowEnabled {
 		return
+	}
+
+	// null means the server could not read the throttle — keep the current limits.
+	if td.Throttle != nil && s.falcoProxy != nil {
+		burst, refillPerMinute := throttle.LimitsFor(*td.Throttle)
+		s.falcoProxy.SetThrottleLimits(burst, refillPerMinute)
 	}
 
 	// null means the server could not load rules/exceptions — keep current state unchanged.
