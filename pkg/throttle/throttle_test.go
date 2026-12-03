@@ -65,11 +65,12 @@ func TestAllowTellsLongNamesApartByTheirEnd(t *testing.T) {
 	}
 }
 
-func TestSetLimitsCapsExistingBucketsAtLoweredBurst(t *testing.T) {
+func TestApplyOverridesCapsExistingBucketsAtLoweredBurst(t *testing.T) {
 	throttler := newThrottler(Options{Burst: 5, RefillPerMinute: 1, MaxKeys: 10})
 	throttler.Allow(start, "rule", "node", pod("a"))
 
-	throttler.SetLimits(2, 1)
+	burst := 2
+	throttler.ApplyOverrides(&models.ThrottleHeartbeat{Burst: &burst})
 
 	for i, want := range []bool{true, true, false} {
 		if got := throttler.Allow(start, "rule", "node", pod("a")); got != want {
@@ -100,27 +101,32 @@ func TestSweepDropsRefilledBuckets(t *testing.T) {
 	}
 }
 
-func TestLimitsFor(t *testing.T) {
+func TestApplyOverrides(t *testing.T) {
 	burst := func(v int) *int { return &v }
 	rate := func(v float64) *float64 { return &v }
 
 	tests := []struct {
 		name          string
-		heartbeat     models.ThrottleHeartbeat
+		overrides     *models.ThrottleHeartbeat
 		wantBurst     int
 		wantPerMinute float64
 	}{
-		{"no overrides use the defaults", models.ThrottleHeartbeat{}, 10, 1},
-		{"a fractional rate refills slower than once a minute", models.ThrottleHeartbeat{Burst: burst(20), RefillPerMinute: rate(0.2)}, 20, 0.2},
-		{"each field falls back on its own", models.ThrottleHeartbeat{Burst: burst(0), RefillPerMinute: rate(6)}, 10, 6},
-		{"a non-positive rate uses the default", models.ThrottleHeartbeat{RefillPerMinute: rate(-1)}, 10, 1},
-		{"an infinite rate uses the default", models.ThrottleHeartbeat{RefillPerMinute: rate(math.Inf(1))}, 10, 1},
+		{"null overrides keep the current limits", nil, 5, 3},
+		{"no overrides use the defaults", &models.ThrottleHeartbeat{}, 10, 1},
+		{"a fractional rate refills slower than once a minute", &models.ThrottleHeartbeat{Burst: burst(20), RefillPerMinute: rate(0.2)}, 20, 0.2},
+		{"each field falls back on its own", &models.ThrottleHeartbeat{Burst: burst(0), RefillPerMinute: rate(6)}, 10, 6},
+		{"a non-positive rate uses the default", &models.ThrottleHeartbeat{RefillPerMinute: rate(-1)}, 10, 1},
+		{"an infinite rate uses the default", &models.ThrottleHeartbeat{RefillPerMinute: rate(math.Inf(1))}, 10, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gotBurst, gotPerMinute := LimitsFor(tt.heartbeat)
-			if gotBurst != tt.wantBurst || gotPerMinute != tt.wantPerMinute {
-				t.Fatalf("got (%d, %v), want (%d, %v)", gotBurst, gotPerMinute, tt.wantBurst, tt.wantPerMinute)
+			throttler := newThrottler(Options{Burst: 5, RefillPerMinute: 3, MaxKeys: 10})
+
+			throttler.ApplyOverrides(tt.overrides)
+
+			if throttler.opts.Burst != tt.wantBurst || throttler.opts.RefillPerMinute != tt.wantPerMinute {
+				t.Fatalf("got (%d, %v), want (%d, %v)",
+					throttler.opts.Burst, throttler.opts.RefillPerMinute, tt.wantBurst, tt.wantPerMinute)
 			}
 		})
 	}

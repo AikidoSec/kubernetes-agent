@@ -58,9 +58,30 @@ func New(logger *slog.Logger, opts Options) *Throttler {
 	return throttler
 }
 
-// SetLimits applies new limits to the existing buckets: a raised refill rate counts from the next
-// event, and a lowered burst caps each bucket on its next event.
-func (t *Throttler) SetLimits(burst int, refillPerMinute float64) {
+// ApplyOverrides applies the backend's limits to the existing buckets, falling back to the default
+// for each missing or unusable field. Null overrides mean the server could not read them, so the
+// current limits stay.
+func (t *Throttler) ApplyOverrides(overrides *models.ThrottleHeartbeat) {
+	if overrides == nil {
+		return
+	}
+
+	burst := DefaultOptions.Burst
+	if overrides.Burst != nil && *overrides.Burst > 0 {
+		burst = *overrides.Burst
+	}
+
+	refillPerMinute := DefaultOptions.RefillPerMinute
+	if overrides.RefillPerMinute != nil && *overrides.RefillPerMinute > 0 && !math.IsInf(*overrides.RefillPerMinute, 1) {
+		refillPerMinute = *overrides.RefillPerMinute
+	}
+
+	t.setLimits(burst, refillPerMinute)
+}
+
+// A raised refill rate counts from the next event, and a lowered burst caps each bucket on its
+// next event.
+func (t *Throttler) setLimits(burst int, refillPerMinute float64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if burst == t.opts.Burst && refillPerMinute == t.opts.RefillPerMinute {
@@ -70,20 +91,6 @@ func (t *Throttler) SetLimits(burst int, refillPerMinute float64) {
 		"previous_burst", t.opts.Burst, "previous_refill_per_minute", t.opts.RefillPerMinute)
 	t.opts.Burst = burst
 	t.opts.RefillPerMinute = refillPerMinute
-}
-
-// LimitsFor falls back to the default for each missing or unusable field.
-func LimitsFor(heartbeat models.ThrottleHeartbeat) (burst int, refillPerMinute float64) {
-	burst = DefaultOptions.Burst
-	if heartbeat.Burst != nil && *heartbeat.Burst > 0 {
-		burst = *heartbeat.Burst
-	}
-
-	refillPerMinute = DefaultOptions.RefillPerMinute
-	if heartbeat.RefillPerMinute != nil && *heartbeat.RefillPerMinute > 0 && !math.IsInf(*heartbeat.RefillPerMinute, 1) {
-		refillPerMinute = *heartbeat.RefillPerMinute
-	}
-	return burst, refillPerMinute
 }
 
 // Allow reports whether an event of rule for the workload described by hostname and output

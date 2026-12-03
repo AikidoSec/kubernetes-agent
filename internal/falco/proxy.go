@@ -77,13 +77,13 @@ func (p *Proxy) SetAPIToken(token string) {
 	}
 }
 
-// SetThrottleLimits applies new limits to every route that throttles.
-func (p *Proxy) SetThrottleLimits(burst int, refillPerMinute float64) {
+// ApplyThrottleOverrides applies the backend's limits to every route that throttles.
+func (p *Proxy) ApplyThrottleOverrides(overrides *models.ThrottleHeartbeat) {
 	for _, r := range p.routes {
 		if r.Throttle == nil {
 			continue
 		}
-		r.Throttle.SetLimits(burst, refillPerMinute)
+		r.Throttle.ApplyOverrides(overrides)
 	}
 }
 

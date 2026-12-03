@@ -7,7 +7,6 @@ import (
 
 	"aikidoSec.kubernetesAgent/internal/falco"
 	"aikidoSec.kubernetesAgent/pkg/models"
-	"aikidoSec.kubernetesAgent/pkg/throttle"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -17,13 +16,11 @@ const (
 	threatDetectionExceptionsKey = "02-threat-detection-exceptions.yaml"
 )
 
-// A null throttle means the server could not read it, so the current limits stay.
-func (s *Service) applyThrottleHeartbeat(throttleHeartbeat *models.ThrottleHeartbeat) {
-	if throttleHeartbeat == nil || s.falcoProxy == nil {
+func (s *Service) applyThrottleOverrides(overrides *models.ThrottleHeartbeat) {
+	if s.falcoProxy == nil {
 		return
 	}
-	burst, refillPerMinute := throttle.LimitsFor(*throttleHeartbeat)
-	s.falcoProxy.SetThrottleLimits(burst, refillPerMinute)
+	s.falcoProxy.ApplyThrottleOverrides(overrides)
 }
 
 func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.ThreatDetectionHeartbeat) {
@@ -76,7 +73,7 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 		return
 	}
 
-	s.applyThrottleHeartbeat(td.Throttle)
+	s.applyThrottleOverrides(td.Throttle)
 
 	// null means the server could not load rules/exceptions — keep current state unchanged.
 	newEnabledRules := td.Rules

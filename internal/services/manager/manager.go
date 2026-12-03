@@ -579,7 +579,7 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 	if hb.ThreatDetection.Exceptions != nil {
 		s.SetThreatDetectionExceptions(*hb.ThreatDetection.Exceptions)
 	}
-	s.applyThrottleHeartbeat(hb.ThreatDetection.Throttle)
+	s.applyThrottleOverrides(hb.ThreatDetection.Throttle)
 
 	// If threat detection is enabled, write embedded rules and apply the enabled-rules and exceptions configs.
 	if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() {
