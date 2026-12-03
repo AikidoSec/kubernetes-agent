@@ -190,7 +190,7 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 			p.LogInfo("event skipped: filtered by route", "rule", event.Rule, "route_tag", route.Tag)
 			continue
 		}
-		// no log per event here: the throttler logs one summary per minute
+		// No log per event here: the throttler logs one summary per minute
 		if route.Throttle != nil && !route.Throttle.Allow(time.Now(), event.Rule, event.Hostname, event.OutputFields) {
 			continue
 		}
@@ -220,7 +220,7 @@ func parseEvent(body []byte) (map[string]json.RawMessage, Event, error) {
 		}
 	}
 	if v, ok := raw["hostname"]; ok {
-		// only used for throttle keys, so a malformed hostname must not drop the event
+		// Only used for throttle keys, so a malformed hostname must not drop the event
 		if err := json.Unmarshal(v, &event.Hostname); err != nil {
 			event.Hostname = ""
 		}

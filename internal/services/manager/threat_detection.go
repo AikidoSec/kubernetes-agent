@@ -17,6 +17,15 @@ const (
 	threatDetectionExceptionsKey = "02-threat-detection-exceptions.yaml"
 )
 
+// A null throttle means the server could not read it, so the current limits stay.
+func (s *Service) applyThrottleHeartbeat(throttleHeartbeat *models.ThrottleHeartbeat) {
+	if throttleHeartbeat == nil || s.falcoProxy == nil {
+		return
+	}
+	burst, refillPerMinute := throttle.LimitsFor(*throttleHeartbeat)
+	s.falcoProxy.SetThrottleLimits(burst, refillPerMinute)
+}
+
 func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.ThreatDetectionHeartbeat) {
 	wasEnabled := s.IsThreatDetectionEnabled()
 	nowEnabled := td.Enabled
@@ -67,11 +76,7 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 		return
 	}
 
-	// null means the server could not read the throttle — keep the current limits.
-	if td.Throttle != nil && s.falcoProxy != nil {
-		burst, refillPerMinute := throttle.LimitsFor(*td.Throttle)
-		s.falcoProxy.SetThrottleLimits(burst, refillPerMinute)
-	}
+	s.applyThrottleHeartbeat(td.Throttle)
 
 	// null means the server could not load rules/exceptions — keep current state unchanged.
 	newEnabledRules := td.Rules
