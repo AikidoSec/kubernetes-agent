@@ -22,17 +22,16 @@ func (s *Service) RegisterFalcoProxy(proxy *falco.Proxy) {
 	s.falcoProxy = proxy
 }
 
-// rebuildFalcoRulesConfig writes the complete rules override to the Falco config ConfigMap.
+// writeFalcoRulesOverride writes the complete rules override to the Falco config ConfigMap.
 // All rulesets are denied by default; only explicitly enabled rules fire.
-// To add a new ruleset (e.g. SCA), read its state from agentState and append enables here.
-func (s *Service) rebuildFalcoRulesConfig(ctx context.Context) error {
+func (s *Service) writeFalcoRulesOverride(ctx context.Context, enabledRules []string) error {
 	cmName := s.GetFalcoConfigMapName()
 	cm, err := s.kubernetesClientSet.CoreV1().ConfigMaps(s.GetAgentNamespace()).Get(ctx, cmName, v1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("error getting falco config configmap %q: %w", cmName, err)
 	}
 
-	overrideYAML, err := buildRulesOverrideYAML(s.GetEnabledThreatRules())
+	overrideYAML, err := buildRulesOverrideYAML(enabledRules)
 	if err != nil {
 		return fmt.Errorf("error marshalling rules override: %w", err)
 	}
@@ -65,7 +64,8 @@ func buildRulesOverrideYAML(enabledRules []string) (string, error) {
 	return string(data), nil
 }
 
-func (s *Service) rebuildFalcoExceptionsConfig(ctx context.Context) error {
+// writeFalcoRulesFiles updates exceptions and, when provided, the embedded rules in the same ConfigMap write.
+func (s *Service) writeFalcoRulesFiles(ctx context.Context, exceptions []models.ThreatDetectionException, embeddedRules *string) error {
 	cmName := s.GetFalcoRulesConfigMapName()
 	cm, err := s.kubernetesClientSet.CoreV1().ConfigMaps(s.GetAgentNamespace()).Get(ctx, cmName, v1.GetOptions{})
 	if err != nil {
@@ -75,7 +75,10 @@ func (s *Service) rebuildFalcoExceptionsConfig(ctx context.Context) error {
 	if cm.Data == nil {
 		cm.Data = make(map[string]string)
 	}
-	cm.Data[threatDetectionExceptionsKey] = buildExceptionsYAML(s.GetThreatDetectionExceptions())
+	cm.Data[threatDetectionExceptionsKey] = buildExceptionsYAML(exceptions)
+	if embeddedRules != nil {
+		cm.Data[threatDetectionRulesKey] = *embeddedRules
+	}
 
 	if _, err := s.kubernetesClientSet.CoreV1().ConfigMaps(s.GetAgentNamespace()).Update(ctx, cm, v1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("error updating falco rules configmap %q: %w", cmName, err)
