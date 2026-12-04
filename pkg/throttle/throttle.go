@@ -1,8 +1,10 @@
-// Package throttle caps how often one rule fires for one workload, so a noisy rule can't flood
-// ingest and the dashboard while every rule + workload row still gets fresh detections.
+// Package throttle caps how often one rule fires for the same behavior of one workload, so a noisy
+// rule can't flood ingest and the dashboard while every rule + workload row still gets fresh
+// detections.
 package throttle
 
 import (
+	"fmt"
 	"hash/maphash"
 	"log/slog"
 	"math"
@@ -27,7 +29,7 @@ var DefaultOptions = Options{Burst: 10, RefillPerMinute: 1, MaxKeys: 50_000}
 
 type bucketKey struct {
 	rule     string
-	workload uint64
+	behavior uint64
 }
 
 type bucket struct {
@@ -51,7 +53,7 @@ func New(logger *slog.Logger, opts Options) *Throttler {
 	throttler := &Throttler{
 		logger: logger, opts: opts, seed: maphash.MakeSeed(), buckets: make(map[bucketKey]*bucket),
 	}
-	// without a positive rate a spent bucket would never refill, and the throttle would drop everything
+	// Without a positive rate a spent bucket would never refill, and the throttle would drop everything
 	if !(throttler.opts.RefillPerMinute > 0) {
 		throttler.opts.RefillPerMinute = DefaultOptions.RefillPerMinute
 	}
@@ -96,7 +98,7 @@ func (t *Throttler) setLimits(burst int, refillPerMinute float64) {
 // Allow reports whether an event of rule for the workload described by hostname and output
 // fields may be sent.
 func (t *Throttler) Allow(now time.Time, rule, hostname string, outputFields map[string]any) bool {
-	key := bucketKey{rule: rule, workload: maphash.String(t.seed, workloadKey(hostname, outputFields))}
+	key := bucketKey{rule: rule, behavior: t.behaviorHash(hostname, outputFields)}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -147,7 +149,23 @@ func (t *Throttler) sweepIfDue(now time.Time) {
 	t.untracked = 0
 }
 
-// Same grain as endpoint-server-ingest's workload_id, so one bucket maps to one dashboard row.
+func (t *Throttler) behaviorHash(hostname string, outputFields map[string]any) uint64 {
+	var hash maphash.Hash
+	hash.SetSeed(t.seed)
+	parts := []string{
+		workloadKey(hostname, outputFields),
+		fmt.Sprint(outputFields["user.uid"]),
+		stringField(outputFields, "proc.exepath"),
+		stringField(outputFields, "fd.name"),
+	}
+	for _, part := range parts {
+		hash.WriteString(part)
+		hash.WriteByte(0) // Separates the parts, so "ab"+"c" and "a"+"bc" hash differently
+	}
+	return hash.Sum64()
+}
+
+// Same grain as endpoint-server-ingest's workload_id.
 func workloadKey(hostname string, outputFields map[string]any) string {
 	if podName := stringField(outputFields, "k8s.pod.name"); podName != "" {
 		return "pod/" + stringField(outputFields, "k8s.ns.name") + "/" + podName

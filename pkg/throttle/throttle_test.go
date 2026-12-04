@@ -51,6 +51,28 @@ func TestAllowKeepsRuleAndWorkloadIndependent(t *testing.T) {
 	}
 }
 
+func TestAllowGivesEachBehaviorItsOwnBucket(t *testing.T) {
+	throttler := newThrottler(Options{Burst: 1, RefillPerMinute: 1, MaxKeys: 10})
+	behavior := func(exepath string, uid float64, fdName string) map[string]any {
+		return map[string]any{"k8s.ns.name": "default", "k8s.pod.name": "a",
+			"proc.exepath": exepath, "user.uid": uid, "fd.name": fdName}
+	}
+	throttler.Allow(start, "rule", "node", behavior("/bin/cat", 1000, "/etc/shadow"))
+
+	if !throttler.Allow(start, "rule", "node", behavior("/usr/bin/curl", 1000, "/etc/shadow")) {
+		t.Fatal("another program was throttled")
+	}
+	if !throttler.Allow(start, "rule", "node", behavior("/bin/cat", 0, "/etc/shadow")) {
+		t.Fatal("another user was throttled")
+	}
+	if !throttler.Allow(start, "rule", "node", behavior("/bin/cat", 1000, "/etc/passwd")) {
+		t.Fatal("another file was throttled")
+	}
+	if throttler.Allow(start, "rule", "node", behavior("/bin/cat", 1000, "/etc/shadow")) {
+		t.Fatal("the same behavior was not throttled")
+	}
+}
+
 func TestAllowTellsLongNamesApartByTheirEnd(t *testing.T) {
 	throttler := newThrottler(Options{Burst: 1, RefillPerMinute: 1, MaxKeys: 10})
 	prefix := strings.Repeat("x", 4096)
