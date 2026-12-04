@@ -69,9 +69,13 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 	// After a failed request the ConfigMaps may be partially updated. Rewrite
 	// both even if the latest heartbeat reverts to the last committed config.
 	fullSync := enabledChanged || s.pendingThreatDetectionConfig != nil
+	if !fullSync && !td.Enabled {
+		return // Threat detection is already disabled and no cleanup is pending.
+	}
+
 	rulesChanged := !slices.Equal(current.rules, desired.rules)
 	exceptionsChanged := !slices.EqualFunc(current.exceptions, desired.exceptions, models.ThreatDetectionExceptionEqual)
-	if !fullSync && (!td.Enabled || (!rulesChanged && !exceptionsChanged)) {
+	if !fullSync && !rulesChanged && !exceptionsChanged {
 		return
 	}
 
