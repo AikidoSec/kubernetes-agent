@@ -467,9 +467,6 @@ func (s *Service) validateStartupToken(ctx context.Context) error {
 }
 
 func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtimeManager manager.Manager, environmentConfig models.EnvironmentConfig) error {
-	s.SetCollectorImage(environmentConfig.CollectorImageRepository)
-	s.SetFalcoImage(environmentConfig.FalcoImageRepository)
-
 	// Load the agent and charts versions from the deployment labels
 	agentRunnerInfo, err := s.getDeploymentRunnerInfo(ctx, s.GetAgentNamespace(), s.GetAgentName())
 	if err != nil {
@@ -656,8 +653,11 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 		}
 	}
 
-	isAutoUpdateEnabled := s.isAutoUpdateEnabled(environmentConfig.AutoUpdateEnabled, componentsImages)
+	isAutoUpdateEnabled, disableReason := s.isAutoUpdateEnabled(environmentConfig.AutoUpdateEnabled, componentsImages)
 	s.SetAutoUpdateEnabled(isAutoUpdateEnabled)
+	if !isAutoUpdateEnabled {
+		s.logger.LogWarning(fmt.Errorf("unsupported registry"), "autoUpdate is disabled", "reason", disableReason)
+	}
 
 	s.logger.LogInfo("agent AutoUpdate state", "enabled", s.GetAutoUpdateEnabled(), "components_images", componentsImages, "supported_registries", autoUpdateSupportedRegistries)
 
@@ -757,18 +757,18 @@ func isLocalEnvironment() bool {
 	return false
 }
 
-func (s *Service) isAutoUpdateEnabled(autoUpdateConfig bool, componentsRegistries []string) bool {
+func (s *Service) isAutoUpdateEnabled(autoUpdateConfig bool, componentsRegistries []string) (bool, string) {
 	if !autoUpdateConfig {
-		return false
+		return false, "AutoUpdate is disabled in the configuration"
 	}
 
 	for _, image := range componentsRegistries {
 		if !isAutoUpdateSupportedImage(image) {
-			return false
+			return false, fmt.Sprintf("AutoUpdate is disabled because the image '%s' is not from a supported registry", image)
 		}
 	}
 
-	return true
+	return true, ""
 }
 
 func isAutoUpdateSupportedImage(image string) bool {
