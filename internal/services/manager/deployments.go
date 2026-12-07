@@ -116,7 +116,6 @@ func (s *Service) getDeploymentRunnerInfo(ctx context.Context, ns, deploymentNam
 		return RunnerInfo{
 			Version:       defaultAgentVersion,
 			ChartsVersion: defaultAgentVersion,
-			Image:         "",
 		}, nil
 	}
 
@@ -139,25 +138,19 @@ func (s *Service) getDeploymentRunnerInfo(ctx context.Context, ns, deploymentNam
 		return RunnerInfo{}, fmt.Errorf("helm chart version label not found on deployment")
 	}
 
-	var containerImage string
-	if len(deployment.Spec.Template.Spec.Containers) > 0 {
-		containerImage = deployment.Spec.Template.Spec.Containers[0].Image
-	}
-
 	return RunnerInfo{
 		Version:       agentVersion,
 		ChartsVersion: chartsVersion,
-		Image:         containerImage,
+		Image:         deployment.Spec.Template.Spec.Containers[0].Image,
 	}, nil
 }
 
-// getDaemonSetRunnerInfo gets the daemonSet details from the API server and extracts the version from the labels
+// getDaemonSetRunnerInfo reads the DaemonSet's image reference and version labels.
 func (s *Service) getDaemonSetRunnerInfo(ctx context.Context, ns, dsName string) (RunnerInfo, error) {
 	if val, ok := os.LookupEnv("ENVIRONMENT"); ok && val == "local" {
 		return RunnerInfo{
 			Version:       defaultAgentVersion,
 			ChartsVersion: defaultAgentVersion,
-			Image:         "",
 		}, nil
 	}
 
@@ -167,7 +160,7 @@ func (s *Service) getDaemonSetRunnerInfo(ctx context.Context, ns, dsName string)
 	}
 
 	if len(daemonSet.Spec.Template.Spec.Containers) == 0 {
-		return RunnerInfo{}, fmt.Errorf("no containers found for daemonSet: %s", daemonSet)
+		return RunnerInfo{}, fmt.Errorf("no containers found for daemonSet: %s", dsName)
 	}
 
 	agentVersion, ok := daemonSet.Labels["app.kubernetes.io/version"]

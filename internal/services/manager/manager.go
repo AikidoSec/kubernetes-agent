@@ -221,7 +221,6 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	}
 
 	sbomCollectorVersion := s.GetSBOMCollectorVersion()
-	sbomCollectorImage := s.GetCollectorImage()
 	if s.IsChartsSBOMCollectorEnabled() && s.IsSBOMCollectorEnabled() {
 		// Load the SBOM collector version from the deployment labels
 		collectorRunnerInfo, err := s.loadSBOMCollectorVersion(ctx, s.GetAgentNamespace(), s.GetSBOMCollectorName(), s.GetRunSBOMCollectorAsDaemonSet())
@@ -229,20 +228,23 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 			s.logger.ReportError(ctx, err, "error loading sbom collector version from context", "managerError")
 		} else {
 			sbomCollectorVersion = collectorRunnerInfo.Version
-			sbomCollectorImage = collectorRunnerInfo.Image
+			if s.GetCollectorImage() == "" {
+				s.SetCollectorImage(collectorRunnerInfo.Image)
+			}
 		}
 
 	}
 
 	falcoVersion := s.GetFalcoVersion()
-	var falcoImage string
 	if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() {
 		falcoRunnerInfo, err := s.getDaemonSetRunnerInfo(ctx, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
 		if err != nil {
 			s.logger.ReportError(ctx, err, "error loading falco version from daemonset", "managerError")
 		} else {
 			falcoVersion = falcoRunnerInfo.Version
-			falcoImage = falcoRunnerInfo.Image
+			if s.GetFalcoImage() == "" {
+				s.SetFalcoImage(falcoRunnerInfo.Image)
+			}
 		}
 	}
 
@@ -251,11 +253,11 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 
 	resp, err := s.heartbeatService.SendHeartbeat(ctx, models.HeartbeatPayload{
 		AgentVersion:       agentRunnerInfo.Version,
-		AgentImage:         agentRunnerInfo.Image,
+		AgentImage:         s.GetAgentImage(),
 		CollectorVersion:   sbomCollectorVersion,
-		CollectorImage:     sbomCollectorImage,
+		CollectorImage:     s.GetCollectorImage(),
 		FalcoVersion:       falcoVersion,
-		FalcoImage:         falcoImage,
+		FalcoImage:         s.GetFalcoImage(),
 		IsInitialHeartbeat: false,
 		Metrics:            string(metricsPayload),
 		HelmChartsVersion:  agentRunnerInfo.ChartsVersion,
@@ -283,8 +285,6 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 			s.logger.LogInfo("updating agent version from heartbeat response", "current version", s.GetAgentVersion(), "new version", resp.Cluster.DesiredAgentVersion)
 			if err := s.updateAgentVersion(ctx, resp.Cluster.DesiredAgentVersion, resp.DesiredAgentDigest); err != nil {
 				s.logger.ReportError(ctx, err, "error updating agent version", "managerError")
-			} else {
-				s.SetAgentVersion(resp.Cluster.DesiredAgentVersion)
 			}
 		}
 	}
@@ -389,7 +389,7 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	if s.GetAutoUpdateEnabled() {
 		if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() && s.GetFalcoVersion() != resp.Cluster.DesiredFalcoVersion {
 			s.logger.LogInfo("falco version updated from heartbeat response", "current version", s.GetFalcoVersion(), "new version", resp.Cluster.DesiredFalcoVersion)
-			if err := s.UpdateFalcoVersion(ctx, resp.Cluster.DesiredFalcoVersion, resp.DesiredFalcoDigest, falcoImage); err != nil {
+			if err := s.UpdateFalcoVersion(ctx, resp.Cluster.DesiredFalcoVersion, resp.DesiredFalcoDigest, s.GetFalcoImage()); err != nil {
 				s.logger.ReportError(ctx, err, "error updating falco version", "managerError")
 			} else {
 				s.SetFalcoVersion(resp.Cluster.DesiredFalcoVersion)
@@ -467,7 +467,9 @@ func (s *Service) validateStartupToken(ctx context.Context) error {
 }
 
 func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtimeManager manager.Manager, environmentConfig models.EnvironmentConfig) error {
-	componentsImages := make([]string, 0, 3)
+	s.SetCollectorImage(environmentConfig.CollectorImageRepository)
+	s.SetFalcoImage(environmentConfig.FalcoImageRepository)
+
 	// Load the agent and charts versions from the deployment labels
 	agentRunnerInfo, err := s.getDeploymentRunnerInfo(ctx, s.GetAgentNamespace(), s.GetAgentName())
 	if err != nil {
@@ -475,8 +477,13 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 		return fmt.Errorf("error loading agent version from context: %w", err)
 	}
 	s.SetAgentVersion(agentRunnerInfo.Version)
-	s.SetAgentImage(agentRunnerInfo.Image)
-	componentsImages = append(componentsImages, agentRunnerInfo.Image)
+
+	agentImage := environmentConfig.AgentImageRepository
+	if agentImage == "" {
+		agentImage = agentRunnerInfo.Image
+	}
+	s.SetAgentImage(agentImage)
+	componentsImages := []string{agentImage}
 
 	clusterIdentifier, err := s.getClusterIdentifier(ctx)
 	s.SetClusterIdentifier(clusterIdentifier)
@@ -580,8 +587,13 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 			s.logger.ReportError(ctx, err, "error loading sbom collector version from context", "managerError")
 		}
 		s.SetSBOMCollectorVersion(collectorRunnerInfo.Version)
-		s.SetCollectorImage(collectorRunnerInfo.Image)
-		componentsImages = append(componentsImages, collectorRunnerInfo.Image)
+
+		collectorImage := environmentConfig.CollectorImageRepository
+		if collectorImage == "" {
+			collectorImage = collectorRunnerInfo.Image
+		}
+		s.SetCollectorImage(collectorImage)
+		componentsImages = append(componentsImages, collectorImage)
 
 		// Load the scanned images cache
 		collectorScannedImages, err := s.listCollectorScannedImages(ctx)
@@ -616,13 +628,16 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 		falcoRunnerInfo, err := s.getDaemonSetRunnerInfo(ctx, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
 		if err != nil {
 			s.logger.ReportError(ctx, err, "error loading falco version from daemonset", "managerError")
+		} else {
+			s.SetFalcoVersion(falcoRunnerInfo.Version)
 		}
 
-		if err == nil {
-			s.SetFalcoVersion(falcoRunnerInfo.Version)
-			s.SetFalcoImage(falcoRunnerInfo.Image)
-			componentsImages = append(componentsImages, falcoRunnerInfo.Image)
+		falcoImage := environmentConfig.FalcoImageRepository
+		if falcoImage == "" {
+			falcoImage = falcoRunnerInfo.Image
 		}
+		s.SetFalcoImage(falcoImage)
+		componentsImages = append(componentsImages, falcoImage)
 
 		if err := s.WriteEmbeddedThreatRules(ctx); err != nil {
 			s.logger.ReportError(ctx, err, "error writing embedded threat rules to configmap", "managerError")

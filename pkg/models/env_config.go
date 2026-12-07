@@ -5,6 +5,9 @@ import "time"
 type EnvironmentConfig struct {
 	Namespace                   string
 	AgentName                   string
+	AgentImageRepository        string
+	CollectorImageRepository    string
+	FalcoImageRepository        string
 	APIPort                     int
 	MetricsPort                 int
 	ControllerCacheSyncTimeout  time.Duration
