@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"aikidoSec.kubernetesAgent/internal/falco"
@@ -34,6 +35,8 @@ import (
 const (
 	defaultAgentVersion = "1.0.0"
 )
+
+var autoUpdateSupportedRegistries = []string{"public.ecr.aws/aikido-cloud/", "public.ecr.aws/aikido-security-staging/"}
 
 type Options struct {
 	AgentNamespace                    string
@@ -89,7 +92,6 @@ func NewService(ctx context.Context, agentState *models.AgentState, o Options) (
 		o.ControllerCacheSyncTimeout,
 		o.IsSBOMCollectorRunningAsDaemonSet,
 		fmt.Sprintf("%s-sbom-collector", o.AgentName),
-		o.AutoUpdateEnabled,
 		o.FalcoDaemonSetName,
 	)
 
@@ -111,6 +113,13 @@ func NewService(ctx context.Context, agentState *models.AgentState, o Options) (
 		if err != nil {
 			o.Logger.LogInfo("unable to create metrics client, memory usage reporting will be disabled", "error", err.Error())
 			mClient = nil
+		}
+	}
+
+	if os.Getenv("ENVIRONMENT") == "testing" {
+		testingRegistry := os.Getenv("TESTING_REGISTRY")
+		if testingRegistry != "" {
+			autoUpdateSupportedRegistries = append(autoUpdateSupportedRegistries, testingRegistry)
 		}
 	}
 
@@ -206,26 +215,34 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	// might have been updated in the deployment but the new pod might fail to schedule or start, so we need to know if
 	// the old pod is the one that sends the heartbeat.
 	// Also, the charts can be updated without triggering a deployment update, so we need to load it every time.
-	agentVersion, helmChartsVersion, err := s.getDeploymentAndChartsVersions(ctx, s.GetAgentNamespace(), s.GetAgentName())
+	agentRunnerInfo, err := s.getDeploymentRunnerInfo(ctx, s.GetAgentNamespace(), s.GetAgentName())
 	if err != nil {
 		s.logger.ReportError(ctx, err, "error loading agent version from context at heartbeat", "managerError")
 	}
 
 	sbomCollectorVersion := s.GetSBOMCollectorVersion()
+	sbomCollectorImage := s.GetCollectorImage()
 	if s.IsChartsSBOMCollectorEnabled() && s.IsSBOMCollectorEnabled() {
 		// Load the SBOM collector version from the deployment labels
-		sbomCollectorVersion, err = loadSBOMCollectorVersion(ctx, s.kubernetesClientSet, s.GetAgentNamespace(), s.GetSBOMCollectorName(), s.GetRunSBOMCollectorAsDaemonSet())
+		collectorRunnerInfo, err := s.loadSBOMCollectorVersion(ctx, s.GetAgentNamespace(), s.GetSBOMCollectorName(), s.GetRunSBOMCollectorAsDaemonSet())
 		if err != nil {
 			s.logger.ReportError(ctx, err, "error loading sbom collector version from context", "managerError")
+		} else {
+			sbomCollectorVersion = collectorRunnerInfo.Version
+			sbomCollectorImage = collectorRunnerInfo.Image
 		}
+
 	}
 
 	falcoVersion := s.GetFalcoVersion()
+	var falcoImage string
 	if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() {
-		if version, err := loadDaemonSetVersion(ctx, s.kubernetesClientSet, s.GetAgentNamespace(), s.GetFalcoDaemonSetName()); err == nil {
-			falcoVersion = version
-		} else {
+		falcoRunnerInfo, err := s.getDaemonSetRunnerInfo(ctx, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
+		if err != nil {
 			s.logger.ReportError(ctx, err, "error loading falco version from daemonset", "managerError")
+		} else {
+			falcoVersion = falcoRunnerInfo.Version
+			falcoImage = falcoRunnerInfo.Image
 		}
 	}
 
@@ -233,12 +250,15 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	s.ResetThreatRulesCount()
 
 	resp, err := s.heartbeatService.SendHeartbeat(ctx, models.HeartbeatPayload{
-		AgentVersion:       agentVersion,
+		AgentVersion:       agentRunnerInfo.Version,
+		AgentImage:         agentRunnerInfo.Image,
 		CollectorVersion:   sbomCollectorVersion,
+		CollectorImage:     sbomCollectorImage,
 		FalcoVersion:       falcoVersion,
+		FalcoImage:         falcoImage,
 		IsInitialHeartbeat: false,
 		Metrics:            string(metricsPayload),
-		HelmChartsVersion:  helmChartsVersion,
+		HelmChartsVersion:  agentRunnerInfo.ChartsVersion,
 		AgentPodName:       s.GetAgentPodName(),
 		AgentNamespace:     s.GetAgentNamespace(),
 		ThreatRulesCount:   threatRulesCount,
@@ -260,12 +280,12 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	if s.GetAutoUpdateEnabled() {
 		// If the agent version has changed, update the deployment with the new image version which will also trigger a restart
 		if s.GetAgentVersion() != resp.Cluster.DesiredAgentVersion {
-			s.logger.LogInfo("agent version updated from heartbeat response", "current version", s.GetAgentVersion(), "new version", resp.Cluster.DesiredAgentVersion)
-			if err := s.updateAgentVersion(ctx, resp.Cluster.DesiredAgentVersion); err != nil {
+			s.logger.LogInfo("updating agent version from heartbeat response", "current version", s.GetAgentVersion(), "new version", resp.Cluster.DesiredAgentVersion)
+			if err := s.updateAgentVersion(ctx, resp.Cluster.DesiredAgentVersion, resp.DesiredAgentDigest); err != nil {
 				s.logger.ReportError(ctx, err, "error updating agent version", "managerError")
-				return resp, err
+			} else {
+				s.SetAgentVersion(resp.Cluster.DesiredAgentVersion)
 			}
-			s.SetAgentVersion(resp.Cluster.DesiredAgentVersion)
 		}
 	}
 
@@ -316,9 +336,11 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 		// If the SBOM collector was enabled, load the scanned images from the API server into the cache and set the deployed collector version.
 		if s.IsChartsSBOMCollectorEnabled() && s.IsSBOMCollectorEnabled() {
 			// Load the SBOM collector version from the deployment labels
-			sbomCollectorVersion, err := loadSBOMCollectorVersion(ctx, s.kubernetesClientSet, s.GetAgentNamespace(), s.GetSBOMCollectorName(), s.GetRunSBOMCollectorAsDaemonSet())
+			collectorRunnerInfo, err := s.loadSBOMCollectorVersion(ctx, s.GetAgentNamespace(), s.GetSBOMCollectorName(), s.GetRunSBOMCollectorAsDaemonSet())
 			if err != nil {
 				s.logger.ReportError(ctx, err, "error loading sbom collector version from context", "managerError")
+			} else {
+				sbomCollectorVersion = collectorRunnerInfo.Version
 			}
 			s.SetSBOMCollectorVersion(sbomCollectorVersion)
 			// Load the scanned images cache
@@ -340,10 +362,11 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 		// If the SBOM collector version has changed, update it in the service state
 		if s.IsChartsSBOMCollectorEnabled() && s.IsSBOMCollectorEnabled() && s.GetSBOMCollectorVersion() != resp.Cluster.DesiredSBOMCollectorVersion {
 			s.logger.LogInfo("sbom collector version updated from heartbeat response", "current version", s.GetSBOMCollectorVersion(), "new version", resp.Cluster.DesiredSBOMCollectorVersion)
-			if err := s.updateSBOMCollectorVersion(ctx, resp.Cluster.DesiredSBOMCollectorVersion); err != nil {
+			if err := s.updateSBOMCollectorVersion(ctx, resp.Cluster.DesiredSBOMCollectorVersion, resp.DesiredSBOMCollectorDigest); err != nil {
 				s.logger.ReportError(ctx, err, "error updating sbom collector version", "managerError")
+			} else {
+				s.SetSBOMCollectorVersion(resp.Cluster.DesiredSBOMCollectorVersion)
 			}
-			s.SetSBOMCollectorVersion(resp.Cluster.DesiredSBOMCollectorVersion)
 		}
 	}
 
@@ -366,7 +389,7 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	if s.GetAutoUpdateEnabled() {
 		if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() && s.GetFalcoVersion() != resp.Cluster.DesiredFalcoVersion {
 			s.logger.LogInfo("falco version updated from heartbeat response", "current version", s.GetFalcoVersion(), "new version", resp.Cluster.DesiredFalcoVersion)
-			if err := s.UpdateFalcoVersion(ctx, resp.Cluster.DesiredFalcoVersion); err != nil {
+			if err := s.UpdateFalcoVersion(ctx, resp.Cluster.DesiredFalcoVersion, resp.DesiredFalcoDigest, falcoImage); err != nil {
 				s.logger.ReportError(ctx, err, "error updating falco version", "managerError")
 			} else {
 				s.SetFalcoVersion(resp.Cluster.DesiredFalcoVersion)
@@ -383,8 +406,11 @@ func (s *Service) sendInitialHeartbeat(ctx context.Context, clusterIdentifier st
 	for attempt := 1; ; attempt++ {
 		hb, err := s.heartbeatService.SendHeartbeat(ctx, models.HeartbeatPayload{
 			AgentVersion:       s.GetAgentVersion(),
+			AgentImage:         s.GetAgentImage(),
 			CollectorVersion:   s.GetSBOMCollectorVersion(),
+			CollectorImage:     s.GetCollectorImage(),
 			FalcoVersion:       s.GetFalcoVersion(),
+			FalcoImage:         s.GetFalcoImage(),
 			IsInitialHeartbeat: true,
 			ClusterIdentifier:  clusterIdentifier,
 			NamespaceEvents:    string(namespaceEventsPayload),
@@ -441,13 +467,16 @@ func (s *Service) validateStartupToken(ctx context.Context) error {
 }
 
 func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtimeManager manager.Manager, environmentConfig models.EnvironmentConfig) error {
+	componentsImages := make([]string, 0, 3)
 	// Load the agent and charts versions from the deployment labels
-	agentVersion, helmChartsVersion, err := s.getDeploymentAndChartsVersions(ctx, s.GetAgentNamespace(), s.GetAgentName())
+	agentRunnerInfo, err := s.getDeploymentRunnerInfo(ctx, s.GetAgentNamespace(), s.GetAgentName())
 	if err != nil {
 		s.logger.ReportError(ctx, err, "error loading agent version from context", "managerError")
 		return fmt.Errorf("error loading agent version from context: %w", err)
 	}
-	s.SetAgentVersion(agentVersion)
+	s.SetAgentVersion(agentRunnerInfo.Version)
+	s.SetAgentImage(agentRunnerInfo.Image)
+	componentsImages = append(componentsImages, agentRunnerInfo.Image)
 
 	clusterIdentifier, err := s.getClusterIdentifier(ctx)
 	s.SetClusterIdentifier(clusterIdentifier)
@@ -489,7 +518,7 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 	}
 
 	// Send the initial heartbeat to get the monitored resources and agent configuration
-	hb, err := s.sendInitialHeartbeat(ctx, clusterIdentifier, namespaceEventsPayload, helmChartsVersion)
+	hb, err := s.sendInitialHeartbeat(ctx, clusterIdentifier, namespaceEventsPayload, agentRunnerInfo.ChartsVersion)
 	if err != nil {
 		s.logger.ReportError(ctx, err, "error sending initial heartbeat", "managerError")
 		return fmt.Errorf("error sending initial heartbeat: %w", err)
@@ -546,11 +575,13 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 	// If the SBOM collector is enabled, load the already scanned images from the API server into the cache and configure the collector.
 	if s.IsSBOMCollectorEnabled() && s.IsChartsSBOMCollectorEnabled() {
 		// Load the SBOM collector version from the deployment labels
-		sbomCollectorVersion, err := loadSBOMCollectorVersion(ctx, s.kubernetesClientSet, s.GetAgentNamespace(), s.GetSBOMCollectorName(), s.GetRunSBOMCollectorAsDaemonSet())
+		collectorRunnerInfo, err := s.loadSBOMCollectorVersion(ctx, s.GetAgentNamespace(), s.GetSBOMCollectorName(), s.GetRunSBOMCollectorAsDaemonSet())
 		if err != nil {
 			s.logger.ReportError(ctx, err, "error loading sbom collector version from context", "managerError")
 		}
-		s.SetSBOMCollectorVersion(sbomCollectorVersion)
+		s.SetSBOMCollectorVersion(collectorRunnerInfo.Version)
+		s.SetCollectorImage(collectorRunnerInfo.Image)
+		componentsImages = append(componentsImages, collectorRunnerInfo.Image)
 
 		// Load the scanned images cache
 		collectorScannedImages, err := s.listCollectorScannedImages(ctx)
@@ -582,13 +613,15 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 
 	// If threat detection is enabled, write embedded rules and apply the enabled-rules and exceptions configs.
 	if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() {
-		falcoVersion, err := loadDaemonSetVersion(ctx, s.kubernetesClientSet, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
+		falcoRunnerInfo, err := s.getDaemonSetRunnerInfo(ctx, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
 		if err != nil {
 			s.logger.ReportError(ctx, err, "error loading falco version from daemonset", "managerError")
 		}
 
 		if err == nil {
-			s.SetFalcoVersion(falcoVersion)
+			s.SetFalcoVersion(falcoRunnerInfo.Version)
+			s.SetFalcoImage(falcoRunnerInfo.Image)
+			componentsImages = append(componentsImages, falcoRunnerInfo.Image)
 		}
 
 		if err := s.WriteEmbeddedThreatRules(ctx); err != nil {
@@ -607,6 +640,11 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 			s.logger.ReportError(ctx, err, "error restarting threat detection daemonset", "managerError")
 		}
 	}
+
+	isAutoUpdateEnabled := s.isAutoUpdateEnabled(environmentConfig.AutoUpdateEnabled, componentsImages)
+	s.SetAutoUpdateEnabled(isAutoUpdateEnabled)
+
+	s.logger.LogInfo("agent AutoUpdate state", "enabled", s.GetAutoUpdateEnabled(), "components_images", componentsImages, "supported_registries", autoUpdateSupportedRegistries)
 
 	if err := s.setupControllers(ctx, runtimeManager, hb, assetsClient); err != nil {
 		return err
@@ -702,4 +740,24 @@ func isLocalEnvironment() bool {
 	}
 
 	return false
+}
+
+func (s *Service) isAutoUpdateEnabled(autoUpdateConfig bool, componentsRegistries []string) bool {
+	if !autoUpdateConfig {
+		return false
+	}
+
+	for _, image := range componentsRegistries {
+		if !isAutoUpdateSupportedImage(image) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func isAutoUpdateSupportedImage(image string) bool {
+	return slices.ContainsFunc(autoUpdateSupportedRegistries, func(registry string) bool {
+		return strings.HasPrefix(image, registry)
+	})
 }

@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"aikidoSec.kubernetesAgent/pkg/models"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 )
 
 var sbomHTTPClient = &http.Client{Timeout: 30 * time.Second}
@@ -90,16 +88,16 @@ func (s *Service) restartSBOMCollector(ctx context.Context) error {
 	return s.restartDeployment(ctx, s.GetSBOMCollectorName())
 }
 
-func (s *Service) updateSBOMCollectorVersion(ctx context.Context, newVersion string) error {
+func (s *Service) updateSBOMCollectorVersion(ctx context.Context, newVersion, newDigest string) error {
 	if s.GetRunSBOMCollectorAsDaemonSet() {
-		return s.updateSBOMCollectorDaemonSetVersion(ctx, newVersion)
+		return s.updateSBOMCollectorDaemonSetVersion(ctx, newVersion, newDigest)
 	}
 
-	return s.updateSBOMCollectorDeploymentVersion(ctx, newVersion)
+	return s.updateSBOMCollectorDeploymentVersion(ctx, newVersion, newDigest)
 }
 
 // updateSBOMCollectorDeploymentVersion updates the sbom collector deployment with a new image version and updates the version labels
-func (s *Service) updateSBOMCollectorDeploymentVersion(ctx context.Context, newVersion string) error {
+func (s *Service) updateSBOMCollectorDeploymentVersion(ctx context.Context, newVersion, newDigest string) error {
 	if isLocalEnvironment() {
 		return nil
 	}
@@ -109,13 +107,15 @@ func (s *Service) updateSBOMCollectorDeploymentVersion(ctx context.Context, newV
 		return fmt.Errorf("error getting sbom collector deployment: %w", err)
 	}
 
-	image := deployment.Spec.Template.Spec.Containers[0].Image
-	imageParts := strings.Split(image, ":")
-	if len(imageParts) != 2 {
-		return fmt.Errorf("invalid image format: %s", image)
+	if len(deployment.Spec.Template.Spec.Containers) == 0 {
+		return fmt.Errorf("no containers found for deployment: %s", deployment.Name)
 	}
 
-	newImage := fmt.Sprintf("%s:%s", imageParts[0], newVersion)
+	newImage, err := s.BuildUpdatedImage(deployment.Spec.Template.Spec.Containers[0].Image, newDigest)
+	if err != nil {
+		return fmt.Errorf("error building updated image: %w", err)
+	}
+
 	deployment.Spec.Template.Spec.Containers[0].Image = newImage
 	deployment.Labels["app.kubernetes.io/version"] = newVersion
 	deployment.Spec.Template.Labels["app.kubernetes.io/version"] = newVersion
@@ -131,7 +131,7 @@ func (s *Service) updateSBOMCollectorDeploymentVersion(ctx context.Context, newV
 }
 
 // updateSBOMCollectorDaemonSetVersion updates the sbom collector daemonSet with a new image version and updates the version labels
-func (s *Service) updateSBOMCollectorDaemonSetVersion(ctx context.Context, newVersion string) error {
+func (s *Service) updateSBOMCollectorDaemonSetVersion(ctx context.Context, newVersion, newDigest string) error {
 	if isLocalEnvironment() {
 		return nil
 	}
@@ -141,13 +141,15 @@ func (s *Service) updateSBOMCollectorDaemonSetVersion(ctx context.Context, newVe
 		return fmt.Errorf("error getting sbom collector deployment: %w", err)
 	}
 
-	image := daemonSet.Spec.Template.Spec.Containers[0].Image
-	imageParts := strings.Split(image, ":")
-	if len(imageParts) != 2 {
-		return fmt.Errorf("invalid image format: %s", image)
+	if len(daemonSet.Spec.Template.Spec.Containers) == 0 {
+		return fmt.Errorf("no containers found for daemonset: %s", daemonSet.Name)
 	}
 
-	newImage := fmt.Sprintf("%s:%s", imageParts[0], newVersion)
+	newImage, err := s.BuildUpdatedImage(daemonSet.Spec.Template.Spec.Containers[0].Image, newDigest)
+	if err != nil {
+		return fmt.Errorf("error building updated image: %w", err)
+	}
+
 	daemonSet.Spec.Template.Spec.Containers[0].Image = newImage
 	daemonSet.Labels["app.kubernetes.io/version"] = newVersion
 	daemonSet.Spec.Template.Labels["app.kubernetes.io/version"] = newVersion
@@ -162,11 +164,11 @@ func (s *Service) updateSBOMCollectorDaemonSetVersion(ctx context.Context, newVe
 	return nil
 }
 
-func loadSBOMCollectorVersion(ctx context.Context, clientSet kubernetes.Interface, ns, ownerName string, isDaemonSet bool) (string, error) {
+func (s *Service) loadSBOMCollectorVersion(ctx context.Context, ns, ownerName string, isDaemonSet bool) (RunnerInfo, error) {
 	if isDaemonSet {
-		return loadDaemonSetVersion(ctx, clientSet, ns, ownerName)
+		return s.getDaemonSetRunnerInfo(ctx, ns, ownerName)
 	}
-	return loadDeploymentVersion(ctx, clientSet, ns, ownerName)
+	return s.getDeploymentRunnerInfo(ctx, ns, ownerName)
 }
 
 func (s *Service) listCollectorScannedImages(ctx context.Context) ([]models.ScannedImage, error) {

@@ -31,11 +31,12 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 
 	if !wasEnabled && nowEnabled {
 		// Enabling: write the embedded rules file; the block below handles config rebuild and restart.
-		falcoVersion, err := loadDaemonSetVersion(ctx, s.kubernetesClientSet, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
+		falcoRunnerInfo, err := s.getDaemonSetRunnerInfo(ctx, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
 		if err != nil {
 			s.logger.ReportError(ctx, err, "error loading falco version from daemonset", "managerError")
 		}
-		s.SetFalcoVersion(falcoVersion)
+		s.SetFalcoVersion(falcoRunnerInfo.Version)
+		s.SetFalcoImage(falcoRunnerInfo.Image)
 		if err := s.WriteEmbeddedThreatRules(ctx); err != nil {
 			s.logger.ReportError(ctx, err, "error writing embedded threat rules to configmap", "managerError")
 		}

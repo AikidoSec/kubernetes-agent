@@ -4,11 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 )
 
 // restartDeployment fetches the deployment and updates the `kubectl.kubernetes.io/restartedAt` annotation to trigger
@@ -60,7 +59,7 @@ func (s *Service) restartDaemonSet(ctx context.Context, dsName string) error {
 }
 
 // updateAgentVersion updates the agent deployment with a new image version and updates the version labels
-func (s *Service) updateAgentVersion(ctx context.Context, newVersion string) error {
+func (s *Service) updateAgentVersion(ctx context.Context, newVersion, newDigest string) error {
 	if isLocalEnvironment() {
 		return nil
 	}
@@ -70,13 +69,15 @@ func (s *Service) updateAgentVersion(ctx context.Context, newVersion string) err
 		return fmt.Errorf("error getting agent deployment: %w", err)
 	}
 
-	image := deployment.Spec.Template.Spec.Containers[0].Image
-	imageParts := strings.Split(image, ":")
-	if len(imageParts) != 2 {
-		return fmt.Errorf("invalid image format: %s", image)
+	if len(deployment.Spec.Template.Spec.Containers) == 0 {
+		return fmt.Errorf("no containers found for deployment: %s", deployment.Name)
 	}
 
-	newImage := fmt.Sprintf("%s:%s", imageParts[0], newVersion)
+	newImage, err := s.BuildUpdatedImage(deployment.Spec.Template.Spec.Containers[0].Image, newDigest)
+	if err != nil {
+		return fmt.Errorf("error building updated image: %w", err)
+	}
+
 	deployment.Spec.Template.Spec.Containers[0].Image = newImage
 	deployment.Labels["app.kubernetes.io/version"] = newVersion
 	deployment.Spec.Template.Labels["app.kubernetes.io/version"] = newVersion
@@ -91,63 +92,97 @@ func (s *Service) updateAgentVersion(ctx context.Context, newVersion string) err
 	return nil
 }
 
-func (s *Service) getDeploymentAndChartsVersions(ctx context.Context, ns, deploymentName string) (string, string, error) {
+func (s *Service) BuildUpdatedImage(image, newDigest string) (string, error) {
+	imageRef, err := name.ParseReference(image)
+	if err != nil {
+		return "", fmt.Errorf("error parsing image reference: %w", err)
+	}
+
+	if newDigest == "" {
+		return "", fmt.Errorf("new digest is empty, cannot build updated image")
+	}
+
+	return fmt.Sprintf("%s@%s", imageRef.Context().Name(), newDigest), nil
+}
+
+type RunnerInfo struct {
+	Version       string `json:"version"`
+	ChartsVersion string `json:"charts_version"`
+	Image         string `json:"image"`
+}
+
+func (s *Service) getDeploymentRunnerInfo(ctx context.Context, ns, deploymentName string) (RunnerInfo, error) {
 	if val, ok := os.LookupEnv("ENVIRONMENT"); ok && val == "local" {
-		return defaultAgentVersion, defaultAgentVersion, nil
+		return RunnerInfo{
+			Version:       defaultAgentVersion,
+			ChartsVersion: defaultAgentVersion,
+			Image:         "",
+		}, nil
 	}
 
 	deployment, err := s.kubernetesClientSet.AppsV1().Deployments(ns).Get(ctx, deploymentName, v1.GetOptions{})
 	if err != nil {
-		return "", "", fmt.Errorf("error getting deployment: %w", err)
+		return RunnerInfo{}, fmt.Errorf("error getting deployment: %w", err)
+	}
+
+	if len(deployment.Spec.Template.Spec.Containers) == 0 {
+		return RunnerInfo{}, fmt.Errorf("no containers found for deployment: %s", deploymentName)
 	}
 
 	agentVersion, ok := deployment.Labels["app.kubernetes.io/version"]
 	if !ok {
-		return "", "", fmt.Errorf("agent version label not found on deployment")
+		return RunnerInfo{}, fmt.Errorf("agent version label not found on deployment")
 	}
 
 	chartsVersion, ok := deployment.Labels["helm.sh/chart"]
 	if !ok {
-		return "", "", fmt.Errorf("helm chart version label not found on deployment")
+		return RunnerInfo{}, fmt.Errorf("helm chart version label not found on deployment")
 	}
 
-	return agentVersion, chartsVersion, nil
+	var containerImage string
+	if len(deployment.Spec.Template.Spec.Containers) > 0 {
+		containerImage = deployment.Spec.Template.Spec.Containers[0].Image
+	}
+
+	return RunnerInfo{
+		Version:       agentVersion,
+		ChartsVersion: chartsVersion,
+		Image:         containerImage,
+	}, nil
 }
 
-// loadDeploymentVersion gets the deployment details from the API server and extracts the version from the labels
-func loadDeploymentVersion(ctx context.Context, clientSet kubernetes.Interface, ns, deploymentName string) (string, error) {
+// getDaemonSetRunnerInfo gets the daemonSet details from the API server and extracts the version from the labels
+func (s *Service) getDaemonSetRunnerInfo(ctx context.Context, ns, dsName string) (RunnerInfo, error) {
 	if val, ok := os.LookupEnv("ENVIRONMENT"); ok && val == "local" {
-		return defaultAgentVersion, nil
+		return RunnerInfo{
+			Version:       defaultAgentVersion,
+			ChartsVersion: defaultAgentVersion,
+			Image:         "",
+		}, nil
 	}
 
-	deployment, err := clientSet.AppsV1().Deployments(ns).Get(ctx, deploymentName, v1.GetOptions{})
+	daemonSet, err := s.kubernetesClientSet.AppsV1().DaemonSets(ns).Get(ctx, dsName, v1.GetOptions{})
 	if err != nil {
-		return "", fmt.Errorf("error getting deployment: %w", err)
+		return RunnerInfo{}, fmt.Errorf("error getting daemonSet: %w", err)
 	}
 
-	agentVersion, ok := deployment.Labels["app.kubernetes.io/version"]
+	if len(daemonSet.Spec.Template.Spec.Containers) == 0 {
+		return RunnerInfo{}, fmt.Errorf("no containers found for daemonSet: %s", daemonSet)
+	}
+
+	agentVersion, ok := daemonSet.Labels["app.kubernetes.io/version"]
 	if !ok {
-		return "", fmt.Errorf("agent version label not found on deployment")
+		return RunnerInfo{}, fmt.Errorf("agent version label not found on daemonSet")
 	}
 
-	return agentVersion, nil
-}
-
-// loadDaemonSetVersion gets the daemonSet details from the API server and extracts the version from the labels
-func loadDaemonSetVersion(ctx context.Context, clientSet kubernetes.Interface, ns, dsName string) (string, error) {
-	if val, ok := os.LookupEnv("ENVIRONMENT"); ok && val == "local" {
-		return defaultAgentVersion, nil
-	}
-
-	deployment, err := clientSet.AppsV1().DaemonSets(ns).Get(ctx, dsName, v1.GetOptions{})
-	if err != nil {
-		return "", fmt.Errorf("error getting daemonSet: %w", err)
-	}
-
-	agentVersion, ok := deployment.Labels["app.kubernetes.io/version"]
+	chartsVersion, ok := daemonSet.Labels["helm.sh/chart"]
 	if !ok {
-		return "", fmt.Errorf("agent version label not found on deployment")
+		return RunnerInfo{}, fmt.Errorf("helm chart version label not found on daemonSet")
 	}
 
-	return agentVersion, nil
+	return RunnerInfo{
+		Version:       agentVersion,
+		ChartsVersion: chartsVersion,
+		Image:         daemonSet.Spec.Template.Spec.Containers[0].Image,
+	}, nil
 }
