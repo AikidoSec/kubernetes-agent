@@ -27,6 +27,7 @@ func (c *SBOMController) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /sbom-collector/token", c.GetCollectorToken)
 	mux.HandleFunc("GET /sbom-collector/image-status", c.GetImageProcessingStatus)
 	mux.HandleFunc("POST /sbom-collector/image-status", c.SetImageProcessingStatus)
+	mux.HandleFunc("POST /sbom-collector/image-reservation/renew", c.RenewImageReservation)
 }
 
 func (c *SBOMController) GetCollectorConfig(rw http.ResponseWriter, r *http.Request) {
@@ -78,10 +79,26 @@ func (c *SBOMController) GetImageProcessingStatus(rw http.ResponseWriter, r *htt
 
 	rw.Header().Set("Content-Type", "application/json")
 
+	rw.Header().Set("Cache-Control", "no-store")
 	if err := json.NewEncoder(rw).Encode(imageStatus); err != nil {
 		http.Error(rw, fmt.Sprintf("error encoding response: %s", err.Error()), http.StatusInternalServerError)
 		return
 	}
+}
+
+func (c *SBOMController) RenewImageReservation(rw http.ResponseWriter, r *http.Request) {
+	var status models.CollectorImageStatus
+	if err := json.NewDecoder(r.Body).Decode(&status); err != nil || status.Image == "" || status.Digest == "" || status.ReservationToken == "" {
+		http.Error(rw, "image, digest and reservationToken are required", http.StatusBadRequest)
+		return
+	}
+
+	if !c.service.HandleRenewImageReservation(r.Context(), status) {
+		http.Error(rw, "image reservation is no longer held", http.StatusConflict)
+		return
+	}
+
+	rw.WriteHeader(http.StatusNoContent)
 }
 
 func (c *SBOMController) SetImageProcessingStatus(rw http.ResponseWriter, r *http.Request) {

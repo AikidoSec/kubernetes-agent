@@ -9,6 +9,8 @@ import (
 	"aikidoSec.kubernetesAgent/pkg/models"
 )
 
+const imageReservationTTL = 15 * time.Minute
+
 // Service handles the incoming requests for the SBOM controller.
 type Service struct {
 	*models.AgentState
@@ -58,6 +60,7 @@ func (s *Service) HandleGetImageProcessingStatus(_ context.Context, image, diges
 	mirrorRepository := s.GetImageMirrorMapping(image)
 	status := models.CollectorImageStatus{
 		Image:            image,
+		Digest:           digest,
 		Architecture:     architecture,
 		IsProcessed:      isProcessed,
 		MirrorRepository: mirrorRepository,
@@ -67,12 +70,14 @@ func (s *Service) HandleGetImageProcessingStatus(_ context.Context, image, diges
 		return status, nil
 	}
 
-	reserved := s.TryReserveCollectorImageProcessing(imageKey, time.Now().Add(15*time.Minute))
-	if !reserved {
-		status.IsReserved = true
-	}
+	status.ReservationToken = s.TryReserveCollectorImageProcessing(imageKey, imageReservationTTL)
+	status.IsReserved = status.ReservationToken == ""
 
 	return status, nil
+}
+
+func (s *Service) HandleRenewImageReservation(_ context.Context, status models.CollectorImageStatus) bool {
+	return s.RenewCollectorImageReservation(models.CollectorImageKey(status.Image, status.Digest, status.Architecture), status.ReservationToken, imageReservationTTL)
 }
 
 func (s *Service) HandleSetImageProcessingStatus(_ context.Context, imageStatus models.CollectorImageStatus) error {

@@ -7,6 +7,7 @@ type CollectorImageStatus struct {
 	IsProcessed      bool   `json:"isProcessed"`
 	MirrorRepository string `json:"mirrorRepository"`
 	IsReserved       bool   `json:"isReserved"`
+	ReservationToken string `json:"reservationToken,omitempty"`
 }
 
 // CollectorImageKey identifies an image processed by the SBOM collector.
