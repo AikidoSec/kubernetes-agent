@@ -39,7 +39,17 @@ func newServiceForHeartbeatTest(t *testing.T, setup heartbeatTestSetup) (*Servic
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      testDSName,
 				Namespace: testNamespace,
-				Labels:    map[string]string{"app.kubernetes.io/version": "0.43.0"},
+				Labels: map[string]string{
+					"app.kubernetes.io/version": "0.43.0",
+					"helm.sh/chart":              "falco-9.2.1",
+				},
+			},
+			Spec: appsv1.DaemonSetSpec{
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: "falco", Image: "public.ecr.aws/aikido-cloud/falco:0.43.0"}},
+					},
+				},
 			},
 		},
 		&corev1.ConfigMap{
