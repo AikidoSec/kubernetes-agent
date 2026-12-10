@@ -281,7 +281,7 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 
 	if s.GetAutoUpdateEnabled() {
 		// If the agent version has changed, update the deployment with the new image version which will also trigger a restart
-		if s.GetAgentVersion() != resp.Cluster.DesiredAgentVersion {
+		if resp.DesiredAgentDigest != "" && s.GetAgentVersion() != resp.Cluster.DesiredAgentVersion {
 			s.logger.LogInfo("updating agent version from heartbeat response", "current version", s.GetAgentVersion(), "new version", resp.Cluster.DesiredAgentVersion)
 			if err := s.updateAgentVersion(ctx, resp.Cluster.DesiredAgentVersion, resp.DesiredAgentDigest); err != nil {
 				s.logger.ReportError(ctx, err, "error updating agent version", "managerError")
@@ -360,7 +360,7 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 
 	if s.GetAutoUpdateEnabled() {
 		// If the SBOM collector version has changed, update it in the service state
-		if s.IsChartsSBOMCollectorEnabled() && s.IsSBOMCollectorEnabled() && s.GetSBOMCollectorVersion() != resp.Cluster.DesiredSBOMCollectorVersion {
+		if s.IsChartsSBOMCollectorEnabled() && s.IsSBOMCollectorEnabled() && resp.DesiredSBOMCollectorDigest != "" && s.GetSBOMCollectorVersion() != resp.Cluster.DesiredSBOMCollectorVersion {
 			s.logger.LogInfo("sbom collector version updated from heartbeat response", "current version", s.GetSBOMCollectorVersion(), "new version", resp.Cluster.DesiredSBOMCollectorVersion)
 			if err := s.updateSBOMCollectorVersion(ctx, resp.Cluster.DesiredSBOMCollectorVersion, resp.DesiredSBOMCollectorDigest); err != nil {
 				s.logger.ReportError(ctx, err, "error updating sbom collector version", "managerError")
@@ -387,7 +387,7 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	s.handleThreatDetectionHeartbeat(ctx, resp.ThreatDetection)
 
 	if s.GetAutoUpdateEnabled() {
-		if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() && s.GetFalcoVersion() != resp.Cluster.DesiredFalcoVersion {
+		if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() && resp.DesiredFalcoDigest != "" && s.GetFalcoVersion() != resp.Cluster.DesiredFalcoVersion {
 			s.logger.LogInfo("falco version updated from heartbeat response", "current version", s.GetFalcoVersion(), "new version", resp.Cluster.DesiredFalcoVersion)
 			if err := s.UpdateFalcoVersion(ctx, resp.Cluster.DesiredFalcoVersion, resp.DesiredFalcoDigest, s.GetFalcoImage()); err != nil {
 				s.logger.ReportError(ctx, err, "error updating falco version", "managerError")
