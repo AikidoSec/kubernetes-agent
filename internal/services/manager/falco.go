@@ -251,18 +251,9 @@ func (s *Service) updateFalcoImage(image, newVersion, newDigest, falcoImage stri
 		return updateImageTag(image, newVersion), nil
 	}
 
-	updatedImage, err := s.BuildUpdatedImage(image, newVersion, newDigest)
+	updatedImage, err := s.BuildUpdatedImage(image, newDigest)
 	if err != nil {
 		return "", err
-	}
-
-	updatedRef, err := name.ParseReference(updatedImage)
-	if err != nil {
-		return "", fmt.Errorf("error parsing updated falco image: %w", err)
-	}
-
-	if _, ok := updatedRef.(name.Digest); !ok {
-		return updatedImage, nil
 	}
 
 	reportedRef, err := name.ParseReference(falcoImage)
@@ -270,7 +261,7 @@ func (s *Service) updateFalcoImage(image, newVersion, newDigest, falcoImage stri
 		return "", fmt.Errorf("error parsing reported falco image: %w", err)
 	}
 
-	repository := updatedRef.Context().Name()
+	repository, _, _ := strings.Cut(updatedImage, "@")
 	if repository != reportedRef.Context().Name() {
 		return "", fmt.Errorf("falco digest for repository %q cannot be used for %q", reportedRef.Context().Name(), repository)
 	}

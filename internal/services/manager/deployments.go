@@ -73,7 +73,7 @@ func (s *Service) updateAgentVersion(ctx context.Context, newVersion, newDigest 
 		return fmt.Errorf("no containers found for deployment: %s", deployment.Name)
 	}
 
-	newImage, err := s.BuildUpdatedImage(deployment.Spec.Template.Spec.Containers[0].Image, newVersion, newDigest)
+	newImage, err := s.BuildUpdatedImage(deployment.Spec.Template.Spec.Containers[0].Image, newDigest)
 	if err != nil {
 		return fmt.Errorf("error building updated image: %w", err)
 	}
@@ -92,14 +92,14 @@ func (s *Service) updateAgentVersion(ctx context.Context, newVersion, newDigest 
 	return nil
 }
 
-func (s *Service) BuildUpdatedImage(image, newVersion, newDigest string) (string, error) {
+func (s *Service) BuildUpdatedImage(image, newDigest string) (string, error) {
 	imageRef, err := name.ParseReference(image)
 	if err != nil {
 		return "", fmt.Errorf("error parsing image reference: %w", err)
 	}
 
 	if newDigest == "" {
-		return fmt.Sprintf("%s:%s", imageRef.Context().Name(), newVersion), nil
+		return "", fmt.Errorf("new digest is empty, cannot build updated image")
 	}
 
 	return fmt.Sprintf("%s@%s", imageRef.Context().Name(), newDigest), nil

@@ -111,7 +111,7 @@ func (s *Service) updateSBOMCollectorDeploymentVersion(ctx context.Context, newV
 		return fmt.Errorf("no containers found for deployment: %s", deployment.Name)
 	}
 
-	newImage, err := s.BuildUpdatedImage(deployment.Spec.Template.Spec.Containers[0].Image, newVersion, newDigest)
+	newImage, err := s.BuildUpdatedImage(deployment.Spec.Template.Spec.Containers[0].Image, newDigest)
 	if err != nil {
 		return fmt.Errorf("error building updated image: %w", err)
 	}
@@ -145,7 +145,7 @@ func (s *Service) updateSBOMCollectorDaemonSetVersion(ctx context.Context, newVe
 		return fmt.Errorf("no containers found for daemonset: %s", daemonSet.Name)
 	}
 
-	newImage, err := s.BuildUpdatedImage(daemonSet.Spec.Template.Spec.Containers[0].Image, newVersion, newDigest)
+	newImage, err := s.BuildUpdatedImage(daemonSet.Spec.Template.Spec.Containers[0].Image, newDigest)
 	if err != nil {
 		return fmt.Errorf("error building updated image: %w", err)
 	}
