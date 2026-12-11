@@ -656,7 +656,7 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 	isAutoUpdateEnabled, disableReason := s.isAutoUpdateEnabled(environmentConfig.AutoUpdateEnabled, componentsImages)
 	s.SetAutoUpdateEnabled(isAutoUpdateEnabled)
 	if !isAutoUpdateEnabled {
-		s.logger.LogWarning(fmt.Errorf("unsupported registry"), "autoUpdate is disabled", "reason", disableReason)
+		s.logger.LogWarning(fmt.Errorf("%s", disableReason), "autoUpdate is disabled")
 	}
 
 	s.logger.LogInfo("agent AutoUpdate state", "enabled", s.GetAutoUpdateEnabled(), "components_images", componentsImages, "supported_registries", autoUpdateSupportedRegistries)
