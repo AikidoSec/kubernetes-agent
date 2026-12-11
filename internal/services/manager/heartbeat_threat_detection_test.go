@@ -2,17 +2,25 @@ package manager
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 
+	"aikidoSec.kubernetesAgent/internal/services/heartbeat"
 	"aikidoSec.kubernetesAgent/internal/services/logger"
+	"aikidoSec.kubernetesAgent/pkg/batchclient"
 	"aikidoSec.kubernetesAgent/pkg/models"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 const (
@@ -49,7 +57,7 @@ func newServiceForHeartbeatTest(t *testing.T, setup heartbeatTestSetup) (*Servic
 		&corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Name: "kubernetes-agent-falco-rules", Namespace: testNamespace},
 			Data: map[string]string{
-				"01-threat-detection-rules.yaml": setup.initialEmbeddedRules,
+				"01-threat-detection-rules.yaml":      setup.initialEmbeddedRules,
 				"02-threat-detection-exceptions.yaml": setup.initialExceptionsYAML,
 			},
 		},
@@ -134,9 +142,9 @@ func TestHandleThreatDetectionHeartbeat(t *testing.T) {
 			wantRestarted: false,
 		},
 		{
-			name:  "enabling (false→true): writes embedded rules, rebuilds override, restarts",
-			setup: heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: false},
-			td:    models.ThreatDetectionHeartbeat{Enabled: true, Rules: ptrOf([]string{ruleA})},
+			name:                      "enabling (false→true): writes embedded rules, rebuilds override, restarts",
+			setup:                     heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: false},
+			td:                        models.ThreatDetectionHeartbeat{Enabled: true, Rules: ptrOf([]string{ruleA})},
 			wantEnabled:               true,
 			wantRules:                 []string{ruleA},
 			wantRestarted:             true,
@@ -340,4 +348,155 @@ func TestHandleThreatDetectionHeartbeat_DisableClearsRulesOverride(t *testing.T)
 	if got != emptyOverride {
 		t.Errorf("rules-override.yaml after disable:\ngot:\n%s\nwant:\n%s", got, emptyOverride)
 	}
+}
+
+func TestHandleThreatDetectionHeartbeat_RetriesFailedSync(t *testing.T) {
+	t.Setenv("ENVIRONMENT", "")
+	errorLogger := newHeartbeatErrorLogger(t)
+	oldRules := []string{"Write below root"}
+	newRules := []string{"Read sensitive file untrusted"}
+	newExceptions := []models.ThreatDetectionException{{
+		ID: 1, Name: "exception", RuleNames: newRules,
+		Conditions: []models.ExceptionCondition{{Field: "proc.name", Operator: "=", Value: "myapp"}},
+	}}
+	oldOverride, err := buildRulesOverrideYAML(oldRules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newOverride, err := buildRulesOverrideYAML(newRules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := models.ThreatDetectionHeartbeat{Enabled: true, Rules: &newRules, Exceptions: &newExceptions}
+
+	for _, tt := range []struct {
+		name, resource, object string
+		retry                  models.ThreatDetectionHeartbeat
+		revert                 bool
+	}{
+		{"rules write", "configmaps", "kubernetes-agent-falco-config", change, false},
+		{"exceptions write", "configmaps", "kubernetes-agent-falco-rules", change, false},
+		{"restart with null fields on retry", "daemonsets", testDSName, models.ThreatDetectionHeartbeat{Enabled: true}, false},
+		{"revert after partial write", "configmaps", "kubernetes-agent-falco-rules", models.ThreatDetectionHeartbeat{
+			Enabled: true, Rules: &oldRules, Exceptions: ptrOf([]models.ThreatDetectionException{}),
+		}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, client := newServiceForHeartbeatTest(t, heartbeatTestSetup{
+				chartsEnabled: true, initiallyEnabled: true, initialRules: oldRules, initialRulesOverride: oldOverride,
+			})
+			svc.logger = errorLogger
+			failNextUpdate(client, tt.resource, tt.object)
+
+			svc.handleThreatDetectionHeartbeat(ctx, change)
+			if !slices.Equal(svc.GetEnabledThreatRules(), oldRules) || len(svc.GetThreatDetectionExceptions()) != 0 {
+				t.Fatal("rules or exceptions committed after failed sync")
+			}
+			if daemonSetRestarted(t, client) {
+				t.Fatal("DaemonSet restarted despite failed sync")
+			}
+			wantRules, wantExceptions, wantOverride := newRules, newExceptions, newOverride
+			if tt.revert {
+				if got := getCMKey(t, client, svc.GetFalcoConfigMapName(), rulesOverrideKey); got != newOverride {
+					t.Fatalf("expected partial rules update before revert, got %q", got)
+				}
+				wantRules, wantExceptions, wantOverride = oldRules, nil, oldOverride
+			}
+
+			svc.handleThreatDetectionHeartbeat(ctx, tt.retry)
+			if !slices.Equal(svc.GetEnabledThreatRules(), wantRules) ||
+				!slices.EqualFunc(svc.GetThreatDetectionExceptions(), wantExceptions, models.ThreatDetectionExceptionEqual) {
+				t.Error("retry did not commit the expected rules and exceptions")
+			}
+			if got := getCMKey(t, client, svc.GetFalcoConfigMapName(), rulesOverrideKey); got != wantOverride {
+				t.Errorf("rules override after retry = %q, want %q", got, wantOverride)
+			}
+			if got, want := getCMKey(t, client, svc.GetFalcoRulesConfigMapName(), threatDetectionExceptionsKey), buildExceptionsYAML(wantExceptions); got != want {
+				t.Errorf("exceptions after retry = %q, want %q", got, want)
+			}
+			if !daemonSetRestarted(t, client) {
+				t.Error("retry did not request a DaemonSet restart")
+			}
+
+			client.ClearActions()
+			svc.handleThreatDetectionHeartbeat(ctx, tt.retry)
+			if actions := client.Actions(); len(actions) != 0 {
+				t.Errorf("unchanged heartbeat after recovery made %d Kubernetes requests", len(actions))
+			}
+		})
+	}
+}
+
+func TestHandleThreatDetectionHeartbeat_RetriesEnableDisable(t *testing.T) {
+	t.Setenv("ENVIRONMENT", "")
+	errorLogger := newHeartbeatErrorLogger(t)
+	for _, tt := range []struct {
+		name    string
+		enabled bool
+	}{{"enable", true}, {"disable", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			setup := heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: !tt.enabled}
+			if !tt.enabled {
+				setup.initialEmbeddedRules = "existing embedded rules"
+			}
+			svc, client := newServiceForHeartbeatTest(t, setup)
+			svc.logger = errorLogger
+			failNextUpdate(client, "configmaps", svc.GetFalcoRulesConfigMapName())
+			ctx := context.Background()
+			td := models.ThreatDetectionHeartbeat{Enabled: tt.enabled}
+			svc.handleThreatDetectionHeartbeat(ctx, td)
+			if svc.IsThreatDetectionEnabled() != tt.enabled || daemonSetRestarted(t, client) {
+				t.Fatal("expected proxy enable flag to change without a rollout after failed write")
+			}
+			svc.handleThreatDetectionHeartbeat(ctx, td)
+			if got := getCMKey(t, client, svc.GetFalcoRulesConfigMapName(), threatDetectionRulesKey); (got != "") != tt.enabled {
+				t.Errorf("embedded rules after retry: non-empty = %v, want %v", got != "", tt.enabled)
+			}
+			if !daemonSetRestarted(t, client) {
+				t.Error("retry did not request a DaemonSet restart")
+			}
+		})
+	}
+}
+
+func newHeartbeatErrorLogger(t *testing.T) *logger.Service {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "{}")
+	}))
+	t.Cleanup(server.Close)
+	state := models.NewEmptyAgentState()
+	heartbeatService := heartbeat.NewService(server.URL, "", time.Second, state)
+	if _, err := heartbeatService.SendHeartbeat(context.Background(), models.HeartbeatPayload{}); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	client, err := batchclient.NewBatchClient(log, batchclient.ClientOptions{
+		AgentState: state, HeartbeatService: heartbeatService, Endpoint: server.URL, MaxBatch: 1,
+		FlushEvery: time.Second, MaxConcurrentRequests: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := client.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	return logger.NewService(log, client)
+}
+
+func failNextUpdate(client *fake.Clientset, resource, name string) {
+	failed := false
+	client.PrependReactor("update", resource, func(action k8stesting.Action) (bool, runtime.Object, error) {
+		obj := action.(k8stesting.UpdateAction).GetObject().(metav1.Object)
+		if !failed && obj.GetName() == name {
+			failed = true
+			return true, nil, errors.New("transient update failure")
+		}
+		return false, nil, nil
+	})
 }
