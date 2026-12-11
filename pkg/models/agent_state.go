@@ -5,8 +5,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	corev1 "k8s.io/api/core/v1"
 )
+
+type collectorImageReservation struct {
+	token     string
+	expiresAt time.Time
+}
 
 type AgentState struct {
 	clusterIdentifier          string
@@ -46,7 +52,7 @@ type AgentState struct {
 	threatDetectionExceptions     []ThreatDetectionException
 	falcoVersion                  string
 
-	collectorImageReservations map[string]time.Time
+	collectorImageReservations map[string]collectorImageReservation
 
 	threatRulesCount map[string]int
 
@@ -112,7 +118,7 @@ func NewEmptyAgentState() *AgentState {
 		imageMirrorMappings:        make(map[string]string),
 		enabledThreatRules:         make([]string, 0),
 		threatDetectionExceptions:  make([]ThreatDetectionException, 0),
-		collectorImageReservations: make(map[string]time.Time),
+		collectorImageReservations: make(map[string]collectorImageReservation),
 		threatRulesCount:           make(map[string]int),
 		mu:                         sync.Mutex{},
 	}
@@ -475,25 +481,43 @@ func (a *AgentState) SetFalcoVersion(version string) {
 	a.falcoVersion = version
 }
 
-func (a *AgentState) TryReserveCollectorImageProcessing(image string, deadline time.Time) bool {
+// TryReserveCollectorImageProcessing returns an ownership token, or an empty string if already reserved.
+func (a *AgentState) TryReserveCollectorImageProcessing(image string, ttl time.Duration) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	reservationExpiresAt := a.collectorImageReservations[image]
-	if reservationExpiresAt.IsZero() || reservationExpiresAt.Before(time.Now()) {
-		a.collectorImageReservations[image] = deadline
-		return true
+	now := time.Now()
+	if a.collectorImageReservations[image].expiresAt.After(now) {
+		return ""
 	}
 
-	return false
+	token := uuid.NewString()
+	a.collectorImageReservations[image] = collectorImageReservation{token: token, expiresAt: now.Add(ttl)}
+	return token
+}
+
+func (a *AgentState) RenewCollectorImageReservation(image, token string, ttl time.Duration) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	now := time.Now()
+	reservation := a.collectorImageReservations[image]
+	if token == "" || reservation.token != token || !reservation.expiresAt.After(now) {
+		return false
+	}
+
+	reservation.expiresAt = now.Add(ttl)
+	a.collectorImageReservations[image] = reservation
+	return true
 }
 
 func (a *AgentState) CleanupCollectorReservedImages() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	for imageKey, expiresAt := range a.collectorImageReservations {
-		if expiresAt.Before(time.Now()) {
+	now := time.Now()
+	for imageKey, reservation := range a.collectorImageReservations {
+		if !reservation.expiresAt.After(now) {
 			delete(a.collectorImageReservations, imageKey)
 		}
 	}
