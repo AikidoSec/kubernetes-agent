@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -66,22 +67,63 @@ func buildRulesOverrideYAML(enabledRules []string) (string, error) {
 	return string(data), nil
 }
 
-func (s *Service) rebuildFalcoExceptionsConfig(ctx context.Context) error {
+func (s *Service) rebuildFalcoExceptionsConfig(ctx context.Context, incoming *models.VersionedThreatExceptions) (bool, error) {
+	enabled := s.IsThreatDetectionEnabled()
+	customer := s.GetThreatDetectionExceptions()
+	// After startup, wait until we know the customer list before replacing the existing file.
+	if enabled && customer == nil {
+		return false, nil
+	}
+
 	cmName := s.GetFalcoRulesConfigMapName()
 	cm, err := s.kubernetesClientSet.CoreV1().ConfigMaps(s.GetAgentNamespace()).Get(ctx, cmName, v1.GetOptions{})
 	if err != nil {
-		return fmt.Errorf("error getting falco rules configmap %q: %w", cmName, err)
+		return false, fmt.Errorf("error getting falco rules configmap %q: %w", cmName, err)
 	}
 
+	var merged []models.ThreatDetectionException
+	var defaultsChanged bool
+	if enabled {
+		var defaults models.VersionedThreatExceptions
+		if raw := cm.Annotations[defaultThreatExceptionsAnnotation]; raw != "" {
+			if err := json.Unmarshal([]byte(raw), &defaults); err != nil {
+				return false, fmt.Errorf("decode stored default threat exceptions: %w", err)
+			}
+		}
+
+		if incoming != nil && incoming.Exceptions != nil && incoming.Version > defaults.Version {
+			encoded, err := json.Marshal(incoming)
+			if err != nil {
+				return false, fmt.Errorf("encode default threat exceptions: %w", err)
+			}
+			if cm.Annotations == nil {
+				cm.Annotations = make(map[string]string)
+			}
+			cm.Annotations[defaultThreatExceptionsAnnotation] = string(encoded)
+			defaults = *incoming
+			defaultsChanged = true
+		}
+
+		merged = make([]models.ThreatDetectionException, 0, len(customer)+len(defaults.Exceptions))
+		merged = append(merged, customer...)
+		merged = append(merged, defaults.Exceptions...)
+	}
+
+	rendered := buildExceptionsYAML(merged)
+	configChanged := cm.Data[threatDetectionExceptionsKey] != rendered
+	if !configChanged && !defaultsChanged {
+		return false, nil
+	}
 	if cm.Data == nil {
 		cm.Data = make(map[string]string)
 	}
-	cm.Data[threatDetectionExceptionsKey] = buildExceptionsYAML(s.GetThreatDetectionExceptions())
+	cm.Data[threatDetectionExceptionsKey] = rendered
 
 	if _, err := s.kubernetesClientSet.CoreV1().ConfigMaps(s.GetAgentNamespace()).Update(ctx, cm, v1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("error updating falco rules configmap %q: %w", cmName, err)
+		return false, fmt.Errorf("error updating falco rules configmap %q: %w", cmName, err)
 	}
-	return nil
+
+	return configChanged, nil
 }
 
 // falcoValueTuple marshals as a flow-style sequence (e.g. [myapp, default]).
