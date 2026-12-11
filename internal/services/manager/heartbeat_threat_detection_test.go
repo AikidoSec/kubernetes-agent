@@ -6,9 +6,12 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
+	"aikidoSec.kubernetesAgent/internal/falco"
 	"aikidoSec.kubernetesAgent/internal/services/logger"
 	"aikidoSec.kubernetesAgent/pkg/models"
+	"aikidoSec.kubernetesAgent/pkg/throttle"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -339,5 +342,33 @@ func TestHandleThreatDetectionHeartbeat_DisableClearsRulesOverride(t *testing.T)
 	got := getCMKey(t, fakeClient, "kubernetes-agent-falco-config", "rules-override.yaml")
 	if got != emptyOverride {
 		t.Errorf("rules-override.yaml after disable:\ngot:\n%s\nwant:\n%s", got, emptyOverride)
+	}
+}
+
+func TestHandleThreatDetectionHeartbeat_ThrottleLimits(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	fields := map[string]any{"k8s.ns.name": "default", "k8s.pod.name": "pod"}
+
+	tests := []struct {
+		name        string
+		throttle    *models.ThrottleHeartbeat
+		wantAllowed bool
+	}{
+		{"an override applies to the proxy's throttler", &models.ThrottleHeartbeat{RefillPerMinute: ptrOf(60.0)}, true},
+		{"a null throttle keeps the current limits", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, _ := newServiceForHeartbeatTest(t, heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: true})
+			throttler := throttle.New(slog.New(slog.DiscardHandler), throttle.Options{Burst: 1, RefillPerMinute: 1, MaxKeys: 10})
+			svc.falcoProxy = falco.NewProxy(nil, 0, nil, nil, []falco.Route{{Throttle: throttler}})
+			throttler.Allow(start, "rule", "node", fields)
+
+			svc.handleThreatDetectionHeartbeat(context.Background(), models.ThreatDetectionHeartbeat{Enabled: true, Throttle: tt.throttle})
+
+			if got := throttler.Allow(start.Add(time.Second), "rule", "node", fields); got != tt.wantAllowed {
+				t.Fatalf("event one second later: got allowed=%v, want %v", got, tt.wantAllowed)
+			}
+		})
 	}
 }

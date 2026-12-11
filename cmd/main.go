@@ -27,6 +27,7 @@ import (
 	"aikidoSec.kubernetesAgent/pkg/batchclient"
 	"aikidoSec.kubernetesAgent/pkg/config"
 	"aikidoSec.kubernetesAgent/pkg/models"
+	"aikidoSec.kubernetesAgent/pkg/throttle"
 
 	"github.com/go-logr/logr"
 	openshiftconfigv1 "github.com/openshift/api/config/v1"
@@ -244,6 +245,7 @@ func main() {
 						ShouldSkip: func(e falco.Event) bool {
 							return !slices.Contains(agentState.GetEnabledThreatRules(), e.Rule)
 						},
+						Throttle: throttle.New(l, throttle.DefaultOptions),
 					},
 				},
 			)

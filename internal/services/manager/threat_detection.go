@@ -16,6 +16,13 @@ const (
 	threatDetectionExceptionsKey = "02-threat-detection-exceptions.yaml"
 )
 
+func (s *Service) applyThrottleOverrides(overrides *models.ThrottleHeartbeat) {
+	if s.falcoProxy == nil {
+		return
+	}
+	s.falcoProxy.ApplyThrottleOverrides(overrides)
+}
+
 func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.ThreatDetectionHeartbeat) {
 	wasEnabled := s.IsThreatDetectionEnabled()
 	nowEnabled := td.Enabled
@@ -65,6 +72,8 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 	if !nowEnabled {
 		return
 	}
+
+	s.applyThrottleOverrides(td.Throttle)
 
 	// null means the server could not load rules/exceptions — keep current state unchanged.
 	newEnabledRules := td.Rules
