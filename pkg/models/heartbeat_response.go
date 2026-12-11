@@ -14,12 +14,15 @@ type ThreatDetectionHeartbeat struct {
 }
 
 type HeartbeatResponse struct {
-	Cluster            Cluster                   `json:"cluster"`
-	Token              string                    `json:"token"`
-	MonitoredResources []schema.GroupVersionKind `json:"monitoredResources"`
-	ImageCacheHash     *int64                    `json:"imageCacheHash,omitempty"`
-	ImageCacheHashV2   *int64                    `json:"imageCacheHashV2,omitempty"`
-	ThreatDetection    ThreatDetectionHeartbeat  `json:"threat_detection"`
+	Cluster                    Cluster                   `json:"cluster"`
+	Token                      string                    `json:"token"`
+	MonitoredResources         []schema.GroupVersionKind `json:"monitoredResources"`
+	ImageCacheHash             *int64                    `json:"imageCacheHash,omitempty"`
+	ImageCacheHashV2           *int64                    `json:"imageCacheHashV2,omitempty"`
+	ThreatDetection            ThreatDetectionHeartbeat  `json:"threat_detection"`
+	DesiredAgentDigest         string                    `json:"desired_agent_digest"`
+	DesiredSBOMCollectorDigest string                    `json:"desired_sbom_collector_digest"`
+	DesiredFalcoDigest         string                    `json:"desired_falco_digest"`
 }
 
 func (h *HeartbeatResponse) FromJSON(r io.Reader) error {

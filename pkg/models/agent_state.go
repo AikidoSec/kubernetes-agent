@@ -24,6 +24,10 @@ type AgentState struct {
 	configSecretName           string
 	agentPodName               string
 
+	agentImage     string
+	collectorImage string
+	falcoImage     string
+
 	sbomCollectorEnabled        bool
 	runSBOMCollectorAsDaemonSet bool
 	sbomCollectorVersion        string
@@ -114,7 +118,7 @@ func NewEmptyAgentState() *AgentState {
 	}
 }
 
-func (a *AgentState) SetInitialValues(agentPodName, agentNamespace, agentName, apiToken, apiEndpoint, configSecretName string, controllerCacheSyncTimeout time.Duration, isSBOMCollectorRunningAsDaemonSet bool, sbomCollectorName string, autoUpdate bool, falcoDaemonSetName string) *AgentState {
+func (a *AgentState) SetInitialValues(agentPodName, agentNamespace, agentName, apiToken, apiEndpoint, configSecretName string, controllerCacheSyncTimeout time.Duration, isSBOMCollectorRunningAsDaemonSet bool, sbomCollectorName string, falcoDaemonSetName string) *AgentState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -127,7 +131,6 @@ func (a *AgentState) SetInitialValues(agentPodName, agentNamespace, agentName, a
 	a.configSecretName = configSecretName
 	a.agentPodName = agentPodName
 	a.sbomCollectorName = sbomCollectorName
-	a.autoUpdateEnabled = autoUpdate
 	a.falcoDaemonSetName = falcoDaemonSetName
 	return a
 }
@@ -196,6 +199,12 @@ func (a *AgentState) GetRunSBOMCollectorAsDaemonSet() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.runSBOMCollectorAsDaemonSet
+}
+
+func (a *AgentState) SetAutoUpdateEnabled(enabled bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.autoUpdateEnabled = enabled
 }
 
 func (a *AgentState) GetAutoUpdateEnabled() bool {
@@ -512,4 +521,43 @@ func (a *AgentState) GetThreatRulesCount() map[string]int {
 	maps.Copy(countCopy, a.threatRulesCount)
 
 	return countCopy
+}
+
+func (a *AgentState) SetAgentImage(image string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.agentImage = image
+}
+
+func (a *AgentState) GetAgentImage() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.agentImage
+}
+
+func (a *AgentState) SetCollectorImage(image string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.collectorImage = image
+}
+
+func (a *AgentState) GetCollectorImage() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.collectorImage
+}
+
+func (a *AgentState) SetFalcoImage(image string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.falcoImage = image
+}
+
+func (a *AgentState) GetFalcoImage() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.falcoImage
 }

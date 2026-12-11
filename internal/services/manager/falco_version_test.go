@@ -23,7 +23,7 @@ func newServiceForFalcoVersionTest(t *testing.T, objects ...runtime.Object) *Ser
 	state := models.NewEmptyAgentState()
 	state.SetInitialValues(
 		"test-agent-pod-abc123", testNamespace, "test-agent",
-		"", "", "", 0, false, "", false, testDSName,
+		"", "", "", 0, false, "", testDSName,
 	)
 
 	return &Service{
@@ -73,7 +73,7 @@ func TestUpdateFalcoVersion(t *testing.T) {
 		)
 		svc := newServiceForFalcoVersionTest(t, ds)
 
-		if err := svc.UpdateFalcoVersion(context.Background(), newVersion); err != nil {
+		if err := svc.UpdateFalcoVersion(context.Background(), newVersion, "", ""); err != nil {
 			t.Fatalf("UpdateFalcoVersion() error = %v", err)
 		}
 
@@ -102,7 +102,7 @@ func TestUpdateFalcoVersion(t *testing.T) {
 		svc := newServiceForFalcoVersionTest(t)
 		svc.SetFalcoVersion("0.43.0")
 
-		if err := svc.UpdateFalcoVersion(context.Background(), newVersion); err == nil {
+		if err := svc.UpdateFalcoVersion(context.Background(), newVersion, "", ""); err == nil {
 			t.Fatal("UpdateFalcoVersion() with missing daemonset: expected error, got nil")
 		}
 		if svc.GetFalcoVersion() != "0.43.0" {

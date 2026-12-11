@@ -7,8 +7,11 @@ import (
 
 type HeartbeatPayload struct {
 	AgentVersion       string         `json:"agent_version"`
+	AgentImage         string         `json:"agent_image"`
 	CollectorVersion   string         `json:"collector_version"`
+	CollectorImage     string         `json:"collector_image"`
 	FalcoVersion       string         `json:"falco_version"`
+	FalcoImage         string         `json:"falco_image"`
 	IsInitialHeartbeat bool           `json:"is_initial_heartbeat"`
 	ClusterIdentifier  string         `json:"cluster_identifier"`
 	Metrics            string         `json:"metrics"`

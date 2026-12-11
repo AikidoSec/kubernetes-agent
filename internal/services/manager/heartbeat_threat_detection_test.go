@@ -39,7 +39,17 @@ func newServiceForHeartbeatTest(t *testing.T, setup heartbeatTestSetup) (*Servic
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      testDSName,
 				Namespace: testNamespace,
-				Labels:    map[string]string{"app.kubernetes.io/version": "0.43.0"},
+				Labels: map[string]string{
+					"app.kubernetes.io/version": "0.43.0",
+					"helm.sh/chart":              "falco-9.2.1",
+				},
+			},
+			Spec: appsv1.DaemonSetSpec{
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: "falco", Image: "public.ecr.aws/aikido-cloud/falco:0.43.0"}},
+					},
+				},
 			},
 		},
 		&corev1.ConfigMap{
@@ -49,7 +59,7 @@ func newServiceForHeartbeatTest(t *testing.T, setup heartbeatTestSetup) (*Servic
 		&corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Name: "kubernetes-agent-falco-rules", Namespace: testNamespace},
 			Data: map[string]string{
-				"01-threat-detection-rules.yaml": setup.initialEmbeddedRules,
+				"01-threat-detection-rules.yaml":      setup.initialEmbeddedRules,
 				"02-threat-detection-exceptions.yaml": setup.initialExceptionsYAML,
 			},
 		},
@@ -58,7 +68,7 @@ func newServiceForHeartbeatTest(t *testing.T, setup heartbeatTestSetup) (*Servic
 	state := models.NewEmptyAgentState()
 	state.SetInitialValues(
 		"test-agent-pod-abc123", testNamespace, "test-agent",
-		"", "", "", 0, false, "", false, testDSName,
+		"", "", "", 0, false, "", testDSName,
 	)
 	state.SetChartsRuntimeDetectionEnabled(setup.chartsEnabled)
 	state.SetRuntimeDetectionSetupFailed(setup.setupFailed)
@@ -134,9 +144,9 @@ func TestHandleThreatDetectionHeartbeat(t *testing.T) {
 			wantRestarted: false,
 		},
 		{
-			name:  "enabling (false→true): writes embedded rules, rebuilds override, restarts",
-			setup: heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: false},
-			td:    models.ThreatDetectionHeartbeat{Enabled: true, Rules: ptrOf([]string{ruleA})},
+			name:                      "enabling (false→true): writes embedded rules, rebuilds override, restarts",
+			setup:                     heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: false},
+			td:                        models.ThreatDetectionHeartbeat{Enabled: true, Rules: ptrOf([]string{ruleA})},
 			wantEnabled:               true,
 			wantRules:                 []string{ruleA},
 			wantRestarted:             true,
