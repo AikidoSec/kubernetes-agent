@@ -16,6 +16,7 @@ import (
 	istiov1 "aikidoSec.kubernetesAgent/internal/apis/istio/v1"
 	kedav1alpha1 "aikidoSec.kubernetesAgent/internal/apis/keda/v1alpha1"
 	kongv1alpha1 "aikidoSec.kubernetesAgent/internal/apis/kong/v1alpha1"
+	opensearchv1 "aikidoSec.kubernetesAgent/internal/apis/opensearch/v1"
 	rolloutv1alpha1 "aikidoSec.kubernetesAgent/internal/apis/rollouts/v1alpha1"
 	traefikv1alpha1 "aikidoSec.kubernetesAgent/internal/apis/traefik/v1alpha1"
 	"aikidoSec.kubernetesAgent/internal/controllers/argoproj"
@@ -76,6 +77,7 @@ func init() {
 	utilruntime.Must(elbv2v1beta1.AddToScheme(scheme))
 	utilruntime.Must(arcgithubv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(arcsummerwindv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(opensearchv1.AddToScheme(scheme))
 }
 
 // nolint:gocyclo

@@ -13,6 +13,7 @@ import (
 	"aikidoSec.kubernetesAgent/internal/controllers/istio"
 	"aikidoSec.kubernetesAgent/internal/controllers/keda"
 	"aikidoSec.kubernetesAgent/internal/controllers/kong"
+	"aikidoSec.kubernetesAgent/internal/controllers/opensearch"
 	"aikidoSec.kubernetesAgent/internal/controllers/openshift"
 	"aikidoSec.kubernetesAgent/internal/controllers/traefik"
 	"aikidoSec.kubernetesAgent/internal/predicates"
@@ -359,6 +360,18 @@ func (s *Service) setupControllers(ctx context.Context, runtimeManager manager.M
 				return (&arc.AutoscalingRunnerSetController{
 					Controller: arc.NewController(runtimeManager.GetClient(), s.logger, assetsClient, nsFilter, s.AgentState),
 				}).SetupWithManager(runtimeManager, watcherOptions)
+			},
+		},
+		{
+			gvk:     opensearch.OpenSearchClusterGVK,
+			logName: "OpenSearchCluster",
+			setup: func() error {
+				return (&opensearch.OpenSearchClusterController{
+					Logger:          s.logger,
+					Client:          runtimeManager.GetClient(),
+					OutputClient:    assetsClient,
+					NamespaceFilter: nsFilter,
+				}).SetupWithManager(runtimeManager, controller.Options{})
 			},
 		},
 		{
