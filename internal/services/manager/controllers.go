@@ -166,6 +166,8 @@ func (s *Service) setupControllers(ctx context.Context, runtimeManager manager.M
 			s.logger.ReportError(ctx, err, "error creating new watcher", "managerError")
 			return fmt.Errorf("error creating watcher (%s): %w", v.String(), err)
 		}
+
+		s.logger.LogInfo("watcher set up", "asset_type", v.String())
 	}
 
 	type vendorController struct {
