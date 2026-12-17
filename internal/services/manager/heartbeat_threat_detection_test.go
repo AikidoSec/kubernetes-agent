@@ -371,7 +371,11 @@ func TestHandleThreatDetectionHeartbeat_ThrottleLimits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			svc, _ := newServiceForHeartbeatTest(t, heartbeatTestSetup{chartsEnabled: true, initiallyEnabled: true})
 			throttler := throttle.New(slog.New(slog.DiscardHandler), throttle.Options{Burst: 1, RefillPerMinute: 1, MaxKeys: 10})
-			svc.falcoProxy = falco.NewProxy(nil, 0, nil, nil, []falco.Route{{Throttle: throttler}})
+			proxy, err := falco.NewProxy(nil, 0, nil, nil, []falco.Route{{Throttle: throttler}})
+			if err != nil {
+				t.Fatalf("NewProxy: %v", err)
+			}
+			svc.falcoProxy = proxy
 			throttler.Allow(start, "rule", "node", fields)
 
 			svc.handleThreatDetectionHeartbeat(context.Background(), models.ThreatDetectionHeartbeat{Enabled: true, Throttle: tt.throttle})
