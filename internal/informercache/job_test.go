@@ -76,10 +76,10 @@ func TestAtomicInitialListWithStrippedJob(t *testing.T) {
 		{ObjectMeta: metav1.ObjectMeta{Name: "running-2", ResourceVersion: "1", CreationTimestamp: recent}, Status: batchv1.JobStatus{Active: 1}},
 	}
 	lw := &cache.ListWatch{
-		ListFunc: func(metav1.ListOptions) (runtime.Object, error) {
+		ListWithContextFunc: func(context.Context, metav1.ListOptions) (runtime.Object, error) {
 			return &batchv1.JobList{ListMeta: metav1.ListMeta{ResourceVersion: "1"}, Items: jobs}, nil
 		},
-		WatchFunc: func(opts metav1.ListOptions) (watch.Interface, error) {
+		WatchFuncWithContext: func(_ context.Context, opts metav1.ListOptions) (watch.Interface, error) {
 			w := watch.NewRaceFreeFake()
 			if opts.SendInitialEvents != nil && *opts.SendInitialEvents {
 				for i := range jobs {
