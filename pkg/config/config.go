@@ -158,6 +158,9 @@ func ParseEnvironmentConfigs() (models.EnvironmentConfig, error) {
 	return models.EnvironmentConfig{
 		Namespace:                   namespace,
 		AgentName:                   agentName,
+		AgentImageRepository:        os.Getenv("AGENT_IMAGE_REPOSITORY"),
+		CollectorImageRepository:    os.Getenv("SBOM_COLLECTOR_IMAGE_REPOSITORY"),
+		FalcoImageRepository:        os.Getenv("FALCO_IMAGE_REPOSITORY"),
 		APIPort:                     apiPort,
 		ControllerCacheSyncTimeout:  controllerCacheSyncTimeout,
 		RunSBOMCollectorAsDaemonSet: runSBOMCollectorAsDaemonSet,

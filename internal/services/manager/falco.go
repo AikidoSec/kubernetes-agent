@@ -8,6 +8,7 @@ import (
 
 	"aikidoSec.kubernetesAgent/internal/falco"
 	"aikidoSec.kubernetesAgent/pkg/models"
+	"github.com/google/go-containerregistry/pkg/name"
 	"gopkg.in/yaml.v3"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -201,7 +202,7 @@ func buildExceptionsYAML(exceptions []models.ThreatDetectionException) string {
 
 // UpdateFalcoVersion updates all containers and init containers in the Falco DaemonSet to the new version.
 // Both are patched because some driver modes use an init container for driver loading.
-func (s *Service) UpdateFalcoVersion(ctx context.Context, newVersion string) error {
+func (s *Service) UpdateFalcoVersion(ctx context.Context, newVersion, newDigest, falcoImage string) error {
 	if val, ok := os.LookupEnv("ENVIRONMENT"); ok && val == "local" {
 		return nil
 	}
@@ -212,11 +213,19 @@ func (s *Service) UpdateFalcoVersion(ctx context.Context, newVersion string) err
 	}
 
 	for i, container := range daemonSet.Spec.Template.Spec.Containers {
-		daemonSet.Spec.Template.Spec.Containers[i].Image = updateImageTag(container.Image, newVersion)
+		image, err := s.updateFalcoImage(container.Image, newVersion, newDigest, falcoImage)
+		if err != nil {
+			return fmt.Errorf("error updating falco container %q: %w", container.Name, err)
+		}
+		daemonSet.Spec.Template.Spec.Containers[i].Image = image
 	}
 
 	for i, container := range daemonSet.Spec.Template.Spec.InitContainers {
-		daemonSet.Spec.Template.Spec.InitContainers[i].Image = updateImageTag(container.Image, newVersion)
+		image, err := s.updateFalcoImage(container.Image, newVersion, newDigest, falcoImage)
+		if err != nil {
+			return fmt.Errorf("error updating falco init container %q: %w", container.Name, err)
+		}
+		daemonSet.Spec.Template.Spec.InitContainers[i].Image = image
 	}
 
 	if daemonSet.Labels == nil {
@@ -237,11 +246,35 @@ func (s *Service) UpdateFalcoVersion(ctx context.Context, newVersion string) err
 	return nil
 }
 
-// updateImageTag rewrites the tag portion of a tagged image reference like
-// "falcosecurity/falco:0.43.0". Untagged references are returned unchanged.
-// Digest-pinned references are not handled yet — revisit when the heartbeat
-// payload starts carrying digests.
+func (s *Service) updateFalcoImage(image, newVersion, newDigest, falcoImage string) (string, error) {
+	if !isAutoUpdateSupportedImage(image) {
+		return updateImageTag(image, newVersion), nil
+	}
+
+	updatedImage, err := s.BuildUpdatedImage(image, newDigest)
+	if err != nil {
+		return "", err
+	}
+
+	reportedRef, err := name.ParseReference(falcoImage)
+	if err != nil {
+		return "", fmt.Errorf("error parsing reported falco image: %w", err)
+	}
+
+	repository, _, _ := strings.Cut(updatedImage, "@")
+	if repository != reportedRef.Context().Name() {
+		return "", fmt.Errorf("falco digest for repository %q cannot be used for %q", reportedRef.Context().Name(), repository)
+	}
+
+	return updatedImage, nil
+}
+
+// updateImageTag rewrites the tag on a tagged image and preserves untagged and digest-pinned references.
 func updateImageTag(image, newTag string) string {
+	if strings.Contains(image, "@") {
+		return image
+	}
+
 	lastColon := strings.LastIndex(image, ":")
 	lastSlash := strings.LastIndex(image, "/")
 	if lastColon <= lastSlash {

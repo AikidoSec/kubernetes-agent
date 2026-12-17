@@ -88,3 +88,21 @@ helm install kubernetes-agent ./kubernetes-agent -n aikido \
   --set config.apiToken=$apiToken \
   --create-namespace
 ```
+
+## Testing auto-updates
+
+To test auto-updates with your own Public ECR alias, add these Helm values to the agent release:
+
+```yaml
+agent:
+  autoUpdate:
+    enabled: true
+additionalEnvVars:
+  - name: ENVIRONMENT
+    value: "testing"
+  - name: TESTING_REGISTRY
+    value: "public.ecr.aws/<test-alias>/"
+```
+
+`TESTING_REGISTRY` adds the repository prefix to the agent's auto-update allowlist only when `ENVIRONMENT=testing`. Use the alias prefix with a trailing slash and no repository name. Set `KUBERNETES_TESTING_REGISTRY` to the same prefix on the non-production Kubernetes API so it can resolve the desired digests.
+Point the Helm image repository at your test image, for example `public.ecr.aws/<test-alias>/kubernetes-agent`, and set the matching image tag and digest.
