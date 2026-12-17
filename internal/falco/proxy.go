@@ -181,28 +181,34 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 		targets = append(targets, route)
 	}
 
-	if len(targets) > 0 {
-		if err := p.redactor.RedactEvent(r.Context(), raw); err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				http.Error(w, "request cancelled while waiting to redact", http.StatusServiceUnavailable)
-				return
-			}
-			p.LogError(err, "failed to redact secrets, dropping event to avoid leaking plaintext")
-			w.WriteHeader(http.StatusAccepted)
+	if len(targets) == 0 {
+		w.WriteHeader(http.StatusAccepted)
+		if _, err := w.Write([]byte(`{"status":"queued"}`)); err != nil {
+			p.LogError(err, "proxy could not respond to the client")
+		}
+		return
+	}
+
+	if err := p.redactor.RedactEvent(r.Context(), raw); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			http.Error(w, "request cancelled while waiting to redact", http.StatusServiceUnavailable)
 			return
 		}
-		sanitized, err := stripAikidoTags(raw, event.Tags)
-		if err != nil {
-			p.LogError(err, "failed to strip aikido tags")
-			w.WriteHeader(http.StatusAccepted)
+		p.LogError(err, "failed to redact secrets, dropping event to avoid leaking plaintext")
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	sanitized, err := stripAikidoTags(raw, event.Tags)
+	if err != nil {
+		p.LogError(err, "failed to strip aikido tags")
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	for _, route := range targets {
+		if err := route.Client.SendContext(r.Context(), sanitized); err != nil {
+			p.LogError(err, "failed to enqueue event", "tag", route.Tag)
+			http.Error(w, "failed to enqueue event", http.StatusServiceUnavailable)
 			return
-		}
-		for _, route := range targets {
-			if err := route.Client.SendContext(r.Context(), sanitized); err != nil {
-				p.LogError(err, "failed to enqueue event", "tag", route.Tag)
-				http.Error(w, "failed to enqueue event", http.StatusServiceUnavailable)
-				return
-			}
 		}
 	}
 
