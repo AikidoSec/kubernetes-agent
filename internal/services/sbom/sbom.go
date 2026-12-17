@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"aikidoSec.kubernetesAgent/internal/services/logger"
+	imageParser "aikidoSec.kubernetesAgent/pkg/image"
 	"aikidoSec.kubernetesAgent/pkg/imagescache"
 	"aikidoSec.kubernetesAgent/pkg/models"
 )
@@ -50,14 +51,24 @@ func (s *Service) HandleGetCollectorConfig(_ context.Context) (models.CollectorC
 	}, nil
 }
 
-func (s *Service) HandleGetImageProcessingStatus(_ context.Context, image, digest, architecture string) (models.CollectorImageStatus, error) {
+func (s *Service) HandleGetImageProcessingStatus(ctx context.Context, image, digest, architecture string) (models.CollectorImageStatus, error) {
+	checkedImage := image
+	mirrorRepository := s.GetImageMirrorMapping(image)
+	if mirrorRepository != "" {
+		mirrorImageReference, err := imageParser.ParseImageReference(mirrorRepository)
+		if err != nil {
+			s.logger.ReportError(ctx, err, "error parsing mirror image reference", "sbomError", "image", image, "mirror", mirrorRepository)
+		} else {
+			image = mirrorImageReference.ShorthandName()
+		}
+	}
+
 	imageKey := models.CollectorImageKey(image, digest, architecture)
 
 	// Images scanned before the architecture was reported are stored without it, so they count as processed for every architecture.
 	isProcessed := s.imagesCache.IsImageProcessed(imageKey) || (architecture != "" && s.imagesCache.IsImageProcessed(models.CollectorImageKey(image, digest, "")))
-	mirrorRepository := s.GetImageMirrorMapping(image)
 	status := models.CollectorImageStatus{
-		Image:            image,
+		Image:            checkedImage,
 		Architecture:     architecture,
 		IsProcessed:      isProcessed,
 		MirrorRepository: mirrorRepository,
