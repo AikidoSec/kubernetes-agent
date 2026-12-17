@@ -15,11 +15,13 @@ import (
 	"aikidoSec.kubernetesAgent/internal/services/logger"
 	"aikidoSec.kubernetesAgent/pkg/batchclient"
 	"aikidoSec.kubernetesAgent/pkg/models"
+	"aikidoSec.kubernetesAgent/pkg/throttle"
 )
 
 // Event represents a Falco event as received from the Falco agent.
 type Event struct {
 	Rule         string         `json:"rule"`
+	Hostname     string         `json:"hostname"`
 	Tags         []string       `json:"tags"`
 	OutputFields map[string]any `json:"output_fields"`
 }
@@ -36,6 +38,8 @@ type Route struct {
 	// ShouldSkip is an optional per-route filter applied after the common
 	// drop filter. Return true to drop the event for this route.
 	ShouldSkip func(Event) bool
+	// Throttle optionally drops events of a rule + workload over its rate, after ShouldSkip.
+	Throttle *throttle.Throttler
 }
 
 // This is how it works from a high-level:
@@ -70,6 +74,16 @@ func NewProxy(logger *logger.Service, listenPort int, agentState *models.AgentSt
 func (p *Proxy) SetAPIToken(token string) {
 	for _, r := range p.routes {
 		r.Client.SetAPIToken(token)
+	}
+}
+
+// ApplyThrottleOverrides applies the backend's limits to every route that throttles.
+func (p *Proxy) ApplyThrottleOverrides(overrides *models.ThrottleHeartbeat) {
+	for _, r := range p.routes {
+		if r.Throttle == nil {
+			continue
+		}
+		r.Throttle.ApplyOverrides(overrides)
 	}
 }
 
@@ -176,6 +190,10 @@ func (p *Proxy) handleRequest(w http.ResponseWriter, r *http.Request) {
 			p.LogInfo("event skipped: filtered by route", "rule", event.Rule, "route_tag", route.Tag)
 			continue
 		}
+		// No log per event here: the throttler logs one summary per minute
+		if route.Throttle != nil && !route.Throttle.Allow(time.Now(), event.Rule, event.Hostname, event.OutputFields) {
+			continue
+		}
 		if err := route.Client.SendContext(r.Context(), sanitized); err != nil {
 			p.LogError(err, "failed to enqueue event", "tag", route.Tag)
 			http.Error(w, "failed to enqueue event", http.StatusServiceUnavailable)
@@ -199,6 +217,12 @@ func parseEvent(body []byte) (map[string]json.RawMessage, Event, error) {
 	if v, ok := raw["rule"]; ok {
 		if err := json.Unmarshal(v, &event.Rule); err != nil {
 			return nil, Event{}, fmt.Errorf("unmarshal rule: %w", err)
+		}
+	}
+	if v, ok := raw["hostname"]; ok {
+		// Only used for throttle keys, so a malformed hostname must not drop the event
+		if err := json.Unmarshal(v, &event.Hostname); err != nil {
+			event.Hostname = ""
 		}
 	}
 	if v, ok := raw["tags"]; ok {
