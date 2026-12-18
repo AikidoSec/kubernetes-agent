@@ -17,31 +17,46 @@ const (
 )
 
 func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.ThreatDetectionHeartbeat) {
-	wasEnabled := s.IsThreatDetectionEnabled()
-	nowEnabled := td.Enabled
+	s.syncThreatDetectionConfig(ctx, td, false)
+}
 
-	if wasEnabled != nowEnabled {
-		s.logger.LogInfo("threat detection enabled changed from heartbeat response", "enabled", nowEnabled)
-		s.SetThreatDetectionEnabled(nowEnabled)
+func (s *Service) syncThreatDetectionConfig(ctx context.Context, td models.ThreatDetectionHeartbeat, initializing bool) {
+	wasEnabled := s.IsThreatDetectionEnabled()
+	enabledChanged := wasEnabled != td.Enabled
+
+	if initializing {
+		// Seed state even if the runtime detection deployment is unavailable.
+		s.SetThreatDetectionEnabled(td.Enabled)
+		if td.Rules != nil {
+			s.SetEnabledThreatRules(*td.Rules)
+		}
+		if td.Exceptions != nil {
+			s.SetThreatDetectionExceptions(*td.Exceptions)
+		}
+	} else if enabledChanged {
+		s.logger.LogInfo("threat detection enabled changed from heartbeat response", "enabled", td.Enabled)
+		s.SetThreatDetectionEnabled(td.Enabled)
 	}
 
 	if !s.IsRuntimeDetectionAvailable() {
 		return
 	}
 
-	if !wasEnabled && nowEnabled {
-		// Enabling: write the embedded rules file; the block below handles config rebuild and restart.
+	if td.Enabled && (initializing || enabledChanged) {
 		falcoVersion, err := loadDaemonSetVersion(ctx, s.kubernetesClientSet, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
 		if err != nil {
 			s.logger.ReportError(ctx, err, "error loading falco version from daemonset", "managerError")
 		}
-		s.SetFalcoVersion(falcoVersion)
+		if err == nil || !initializing {
+			s.SetFalcoVersion(falcoVersion)
+		}
 		if err := s.WriteEmbeddedThreatRules(ctx); err != nil {
 			s.logger.ReportError(ctx, err, "error writing embedded threat rules to configmap", "managerError")
 		}
 	}
 
-	if wasEnabled && !nowEnabled {
+	clearing := !initializing && enabledChanged && !td.Enabled
+	if clearing {
 		// Disabling: clear in-memory state and rebuild all three ConfigMap files so they end up
 		// in a known-empty state.
 		s.SetFalcoVersion("")
@@ -49,55 +64,52 @@ func (s *Service) handleThreatDetectionHeartbeat(ctx context.Context, td models.
 		if err := s.ClearEmbeddedThreatRules(ctx); err != nil {
 			s.logger.ReportError(ctx, err, "error clearing embedded threat rules from configmap", "managerError")
 		}
-		if err := s.rebuildFalcoRulesConfig(ctx); err != nil {
-			s.logger.ReportError(ctx, err, "error clearing threat detection rules override from configmap", "managerError")
-		}
-		s.SetThreatDetectionExceptions([]models.ThreatDetectionException{})
-		if err := s.rebuildFalcoExceptionsConfig(ctx); err != nil {
-			s.logger.ReportError(ctx, err, "error clearing threat detection exceptions from configmap", "managerError")
-		}
-		if err := s.restartDaemonSet(ctx, s.GetFalcoDaemonSetName()); err != nil {
-			s.logger.ReportError(ctx, err, "error restarting threat detection daemonset", "managerError")
-		}
-		return
 	}
 
-	if !nowEnabled {
+	if !td.Enabled && !clearing {
 		return
 	}
 
 	// null means the server could not load rules/exceptions — keep current state unchanged.
-	newEnabledRules := td.Rules
-	newExceptions := td.Exceptions
-
-	rulesChanged := rulesChangedFromHeartbeat(s.GetEnabledThreatRules(), newEnabledRules)
-	exceptionsChanged := exceptionsChangedFromHeartbeat(s.GetThreatDetectionExceptions(), newExceptions)
+	rulesChanged := !initializing && td.Enabled && rulesChangedFromHeartbeat(s.GetEnabledThreatRules(), td.Rules)
+	exceptionsChanged := !initializing && td.Enabled && exceptionsChangedFromHeartbeat(s.GetThreatDetectionExceptions(), td.Exceptions)
+	fullSync := initializing || clearing
 
 	if rulesChanged {
-		s.logger.LogInfo("threat detection rules changed from heartbeat response", "current rules", s.GetEnabledThreatRules(), "new rules", *newEnabledRules)
-		if err := s.UpdateEnabledThreatRules(ctx, *newEnabledRules); err != nil {
-			s.logger.ReportError(ctx, err, "error updating enabled threat detection rules", "managerError")
+		s.logger.LogInfo("threat detection rules changed from heartbeat response", "current rules", s.GetEnabledThreatRules(), "new rules", *td.Rules)
+		s.SetEnabledThreatRules(*td.Rules)
+	}
+	if fullSync || rulesChanged {
+		if err := s.rebuildFalcoRulesConfig(ctx); err != nil {
+			message := "error updating enabled threat detection rules"
+			if clearing {
+				message = "error clearing threat detection rules override from configmap"
+			}
+			s.logger.ReportError(ctx, err, message, "managerError")
 		}
 	}
 
-	if exceptionsChanged {
+	if clearing {
+		s.SetThreatDetectionExceptions([]models.ThreatDetectionException{})
+	} else if exceptionsChanged {
 		s.logger.LogInfo("threat detection exceptions changed from heartbeat response")
-		s.SetThreatDetectionExceptions(*newExceptions)
+		s.SetThreatDetectionExceptions(*td.Exceptions)
+	}
+	if fullSync || exceptionsChanged {
 		if err := s.rebuildFalcoExceptionsConfig(ctx); err != nil {
-			s.logger.ReportError(ctx, err, "error updating threat detection exceptions", "managerError")
+			message := "error updating threat detection exceptions"
+			if clearing {
+				message = "error clearing threat detection exceptions from configmap"
+			}
+			s.logger.ReportError(ctx, err, message, "managerError")
 		}
 	}
 
-	if rulesChanged || exceptionsChanged {
+	if fullSync || rulesChanged || exceptionsChanged {
 		if err := s.restartDaemonSet(ctx, s.GetFalcoDaemonSetName()); err != nil {
 			s.logger.ReportError(ctx, err, "error restarting threat detection daemonset", "managerError")
 		}
 	}
-}
-
-func (s *Service) UpdateEnabledThreatRules(ctx context.Context, enabledRules []string) error {
-	s.SetEnabledThreatRules(enabledRules)
-	return s.rebuildFalcoRulesConfig(ctx)
 }
 
 func (s *Service) WriteEmbeddedThreatRules(ctx context.Context) error {

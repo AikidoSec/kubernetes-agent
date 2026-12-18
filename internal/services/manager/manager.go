@@ -572,41 +572,7 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 
 	// Threat detection initialization
 	s.SetChartsRuntimeDetectionEnabled(environmentConfig.RuntimeDetectionEnabled)
-	s.SetThreatDetectionEnabled(hb.ThreatDetection.Enabled)
-	if hb.ThreatDetection.Rules != nil {
-		s.SetEnabledThreatRules(*hb.ThreatDetection.Rules)
-	}
-	if hb.ThreatDetection.Exceptions != nil {
-		s.SetThreatDetectionExceptions(*hb.ThreatDetection.Exceptions)
-	}
-
-	// If threat detection is enabled, write embedded rules and apply the enabled-rules and exceptions configs.
-	if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() {
-		falcoVersion, err := loadDaemonSetVersion(ctx, s.kubernetesClientSet, s.GetAgentNamespace(), s.GetFalcoDaemonSetName())
-		if err != nil {
-			s.logger.ReportError(ctx, err, "error loading falco version from daemonset", "managerError")
-		}
-
-		if err == nil {
-			s.SetFalcoVersion(falcoVersion)
-		}
-
-		if err := s.WriteEmbeddedThreatRules(ctx); err != nil {
-			s.logger.ReportError(ctx, err, "error writing embedded threat rules to configmap", "managerError")
-		}
-
-		if err := s.rebuildFalcoRulesConfig(ctx); err != nil {
-			s.logger.ReportError(ctx, err, "error updating enabled threat detection rules", "managerError")
-		}
-
-		if err := s.rebuildFalcoExceptionsConfig(ctx); err != nil {
-			s.logger.ReportError(ctx, err, "error updating threat detection exceptions", "managerError")
-		}
-
-		if err := s.restartDaemonSet(ctx, s.GetFalcoDaemonSetName()); err != nil {
-			s.logger.ReportError(ctx, err, "error restarting threat detection daemonset", "managerError")
-		}
-	}
+	s.syncThreatDetectionConfig(ctx, hb.ThreatDetection, true)
 
 	if err := s.setupControllers(ctx, runtimeManager, hb, assetsClient); err != nil {
 		return err
