@@ -8,15 +8,21 @@ import (
 )
 
 type ThreatDetectionHeartbeat struct {
-	Enabled    bool                        `json:"enabled"`
-	Rules      *[]string                   `json:"rules"`
-	Exceptions *[]ThreatDetectionException `json:"exceptions"`
-	Throttle   *ThrottleHeartbeat          `json:"throttle"`
+	Enabled           bool                        `json:"enabled"`
+	Rules             *[]string                   `json:"rules"`
+	Exceptions        *[]ThreatDetectionException `json:"exceptions"`
+	DefaultExceptions *VersionedThreatExceptions  `json:"default_exceptions,omitempty"`
+	Throttle          *ThrottleHeartbeat          `json:"throttle"`
 }
 
 type ThrottleHeartbeat struct {
 	Burst           *int     `json:"burst"`
 	RefillPerMinute *float64 `json:"refill_per_minute"`
+}
+
+type VersionedThreatExceptions struct {
+	Version    int64                      `json:"version"`
+	Exceptions []ThreatDetectionException `json:"exceptions"`
 }
 
 type HeartbeatResponse struct {
