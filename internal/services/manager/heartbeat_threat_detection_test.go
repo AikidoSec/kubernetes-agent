@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"slices"
@@ -43,7 +44,7 @@ func newServiceForHeartbeatTest(t *testing.T, setup heartbeatTestSetup) (*Servic
 				Namespace: testNamespace,
 				Labels: map[string]string{
 					"app.kubernetes.io/version": "0.43.0",
-					"helm.sh/chart":              "falco-9.2.1",
+					"helm.sh/chart":             "falco-9.2.1",
 				},
 			},
 			Spec: appsv1.DaemonSetSpec{
@@ -133,10 +134,22 @@ func TestHandleThreatDetectionHeartbeatVersionedDefaults(t *testing.T) {
 			t.Fatalf("exceptions config = %q, want %q", got, want)
 		}
 	}
+	assertStoredVersion := func(want int64) {
+		t.Helper()
+		raw := getCMKey(t, client, svc.GetFalcoRulesConfigMapName(), defaultThreatExceptionsKey)
+		var stored models.VersionedThreatExceptions
+		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+			t.Fatalf("decode defaults from ConfigMap data: %v", err)
+		}
+		if stored.Version != want {
+			t.Fatalf("stored defaults version = %d, want %d", stored.Version, want)
+		}
+	}
 	handle(ptrOf([]models.ThreatDetectionException{}), &models.VersionedThreatExceptions{
 		Version: 2, Exceptions: []models.ThreatDetectionException{current},
 	})
 	assertConfig(current)
+	assertStoredVersion(2)
 
 	// A fresh agent must still reject stale defaults, but accept the account exception.
 	fresh, _ := newServiceForHeartbeatTest(t, setup)
@@ -153,6 +166,7 @@ func TestHandleThreatDetectionHeartbeatVersionedDefaults(t *testing.T) {
 		Version: 3, Exceptions: []models.ThreatDetectionException{current},
 	})
 	assertConfig(account, current)
+	assertStoredVersion(3)
 	for _, action := range client.Actions() {
 		if action.Matches("update", "daemonsets") {
 			t.Fatal("version-only change restarted Falco")

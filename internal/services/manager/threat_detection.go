@@ -14,9 +14,9 @@ import (
 const (
 	threatDetectionRulesKey      = "01-threat-detection-rules.yaml"
 	threatDetectionExceptionsKey = "02-threat-detection-exceptions.yaml"
+	// Falco only loads .yaml and .yml files from the rules directory.
+	defaultThreatExceptionsKey = "default-threat-exceptions.json"
 )
-
-const defaultThreatExceptionsAnnotation = "aikido.io/default-threat-exceptions"
 
 func (s *Service) applyThrottleOverrides(overrides *models.ThrottleHeartbeat) {
 	if s.falcoProxy == nil {

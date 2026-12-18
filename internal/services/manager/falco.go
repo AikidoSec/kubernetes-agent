@@ -85,7 +85,7 @@ func (s *Service) rebuildFalcoExceptionsConfig(ctx context.Context, incoming *mo
 	var defaultsChanged bool
 	if enabled {
 		var defaults models.VersionedThreatExceptions
-		if raw := cm.Annotations[defaultThreatExceptionsAnnotation]; raw != "" {
+		if raw := cm.Data[defaultThreatExceptionsKey]; raw != "" {
 			if err := json.Unmarshal([]byte(raw), &defaults); err != nil {
 				return false, fmt.Errorf("decode stored default threat exceptions: %w", err)
 			}
@@ -96,10 +96,10 @@ func (s *Service) rebuildFalcoExceptionsConfig(ctx context.Context, incoming *mo
 			if err != nil {
 				return false, fmt.Errorf("encode default threat exceptions: %w", err)
 			}
-			if cm.Annotations == nil {
-				cm.Annotations = make(map[string]string)
+			if cm.Data == nil {
+				cm.Data = make(map[string]string)
 			}
-			cm.Annotations[defaultThreatExceptionsAnnotation] = string(encoded)
+			cm.Data[defaultThreatExceptionsKey] = string(encoded)
 			defaults = *incoming
 			defaultsChanged = true
 		}
