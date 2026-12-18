@@ -63,6 +63,7 @@ type Service struct {
 	falcoProxy                        *falco.Proxy
 	metricClient                      *metricsclient.Clientset
 	cleanupImagesReservationsStopChan chan struct{}
+	pendingThreatDetectionConfig      *threatDetectionConfig
 }
 
 func NewService(ctx context.Context, agentState *models.AgentState, o Options) (*Service, error) {
@@ -364,7 +365,8 @@ func (s *Service) sendHeartbeat(ctx context.Context) (models.HeartbeatResponse, 
 	s.handleThreatDetectionHeartbeat(ctx, resp.ThreatDetection)
 
 	if s.GetAutoUpdateEnabled() {
-		if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() && s.GetFalcoVersion() != resp.Cluster.DesiredFalcoVersion {
+		// A version update also rolls the DaemonSet. Wait for the rules sync first.
+		if s.IsRuntimeDetectionAvailable() && s.IsThreatDetectionEnabled() && s.pendingThreatDetectionConfig == nil && s.GetFalcoVersion() != resp.Cluster.DesiredFalcoVersion {
 			s.logger.LogInfo("falco version updated from heartbeat response", "current version", s.GetFalcoVersion(), "new version", resp.Cluster.DesiredFalcoVersion)
 			if err := s.UpdateFalcoVersion(ctx, resp.Cluster.DesiredFalcoVersion); err != nil {
 				s.logger.ReportError(ctx, err, "error updating falco version", "managerError")
@@ -572,7 +574,7 @@ func (s *Service) InitializeAgent(ctx context.Context, cfg models.Config, runtim
 
 	// Threat detection initialization
 	s.SetChartsRuntimeDetectionEnabled(environmentConfig.RuntimeDetectionEnabled)
-	s.syncThreatDetectionConfig(ctx, hb.ThreatDetection, true)
+	s.handleThreatDetectionHeartbeat(ctx, hb.ThreatDetection)
 
 	if err := s.setupControllers(ctx, runtimeManager, hb, assetsClient); err != nil {
 		return err
