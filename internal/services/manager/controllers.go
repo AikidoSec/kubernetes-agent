@@ -263,6 +263,33 @@ func (s *Service) setupControllers(ctx context.Context, runtimeManager manager.M
 			},
 		},
 		{
+			gvk:     argoproj.WorkflowTemplateGVK,
+			logName: "Argo WorkflowTemplate",
+			setup: func() error {
+				return (&argoproj.WorkflowTemplateController{
+					Controller: argoproj.NewController(runtimeManager.GetClient(), s.logger, assetsClient, nsFilter, s.transformer),
+				}).SetupWithManager(runtimeManager, watcherOptions)
+			},
+		},
+		{
+			gvk:     argoproj.ClusterWorkflowTemplateGVK,
+			logName: "Argo ClusterWorkflowTemplate",
+			setup: func() error {
+				return (&argoproj.ClusterWorkflowTemplateController{
+					Controller: argoproj.NewController(runtimeManager.GetClient(), s.logger, assetsClient, nsFilter, s.transformer),
+				}).SetupWithManager(runtimeManager, watcherOptions)
+			},
+		},
+		{
+			gvk:     argoproj.CronWorkflowGVK,
+			logName: "Argo CronWorkflow",
+			setup: func() error {
+				return (&argoproj.CronWorkflowController{
+					Controller: argoproj.NewController(runtimeManager.GetClient(), s.logger, assetsClient, nsFilter, s.transformer),
+				}).SetupWithManager(runtimeManager, watcherOptions)
+			},
+		},
+		{
 			gvk:     argoproj.RolloutGVK,
 			logName: "Argo Rollouts Rollout",
 			setup: func() error {
