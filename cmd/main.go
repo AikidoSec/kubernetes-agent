@@ -18,6 +18,7 @@ import (
 	kongv1alpha1 "aikidoSec.kubernetesAgent/internal/apis/kong/v1alpha1"
 	rolloutv1alpha1 "aikidoSec.kubernetesAgent/internal/apis/rollouts/v1alpha1"
 	traefikv1alpha1 "aikidoSec.kubernetesAgent/internal/apis/traefik/v1alpha1"
+	workflowsv1alpha1 "aikidoSec.kubernetesAgent/internal/apis/workflows/v1alpha1"
 	"aikidoSec.kubernetesAgent/internal/controllers/argoproj"
 	"aikidoSec.kubernetesAgent/internal/falco"
 	"aikidoSec.kubernetesAgent/internal/format"
@@ -73,6 +74,7 @@ func init() {
 	utilruntime.Must(gatewayv1.Install(scheme))
 	utilruntime.Must(kongv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(argoproj.AddArgoCDToScheme(scheme))
+	utilruntime.Must(workflowsv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(rolloutv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(kedav1alpha1.AddToScheme(scheme))
 	utilruntime.Must(istiov1.AddToScheme(scheme))
