@@ -263,15 +263,6 @@ func (s *Service) setupControllers(ctx context.Context, runtimeManager manager.M
 			},
 		},
 		{
-			gvk:     argoproj.WorkflowGVK,
-			logName: "Argo Workflow",
-			setup: func() error {
-				return (&argoproj.WorkflowController{
-					Controller: argoproj.NewController(runtimeManager.GetClient(), s.logger, assetsClient, nsFilter, s.transformer),
-				}).SetupWithManager(runtimeManager, watcherOptions)
-			},
-		},
-		{
 			gvk:     argoproj.WorkflowTemplateGVK,
 			logName: "Argo WorkflowTemplate",
 			setup: func() error {

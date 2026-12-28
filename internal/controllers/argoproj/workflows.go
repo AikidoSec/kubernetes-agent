@@ -12,25 +12,10 @@ import (
 )
 
 var (
-	WorkflowGVK                = workflowsv1alpha1.GroupVersion.WithKind("Workflow")
 	WorkflowTemplateGVK        = workflowsv1alpha1.GroupVersion.WithKind("WorkflowTemplate")
 	ClusterWorkflowTemplateGVK = workflowsv1alpha1.GroupVersion.WithKind("ClusterWorkflowTemplate")
 	CronWorkflowGVK            = workflowsv1alpha1.GroupVersion.WithKind("CronWorkflow")
 )
-
-type WorkflowController struct{ Controller }
-
-func (r *WorkflowController) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	return r.reconcileObject(ctx, req, WorkflowGVK, &workflowsv1alpha1.Workflow{})
-}
-
-func (r *WorkflowController) SetupWithManager(mgr ctrl.Manager, opts controller.Options) error {
-	return ctrl.NewControllerManagedBy(mgr).
-		Named("AikidoSecurityWatcher_"+WorkflowGVK.String()+"_"+uuid.NewString()).
-		For(&workflowsv1alpha1.Workflow{}, builder.WithPredicates(predicates.NewGenericPredicate(r.NamespaceFilter))).
-		WithOptions(opts).
-		Complete(r)
-}
 
 type WorkflowTemplateController struct{ Controller }
 

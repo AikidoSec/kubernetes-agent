@@ -13,7 +13,6 @@ var GroupVersion = schema.GroupVersion{Group: "argoproj.io", Version: "v1alpha1"
 
 func AddToScheme(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(GroupVersion,
-		&Workflow{}, &WorkflowList{},
 		&WorkflowTemplate{}, &WorkflowTemplateList{},
 		&ClusterWorkflowTemplate{}, &ClusterWorkflowTemplateList{},
 		&CronWorkflow{}, &CronWorkflowList{},
@@ -33,42 +32,6 @@ func (in *WorkflowFields) deepCopyInto(out *WorkflowFields) {
 	in.DeepCopyInto(&out.ObjectMeta)
 	out.Spec = bytes.Clone(in.Spec)
 	out.Status = bytes.Clone(in.Status)
-}
-
-type Workflow struct {
-	metav1.TypeMeta `json:",inline"`
-	WorkflowFields  `json:",inline"`
-}
-
-func (in *Workflow) DeepCopyObject() runtime.Object {
-	if in == nil {
-		return nil
-	}
-	out := *in
-	in.deepCopyInto(&out.WorkflowFields)
-	return &out
-}
-
-type WorkflowList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Workflow `json:"items"`
-}
-
-func (in *WorkflowList) DeepCopyObject() runtime.Object {
-	if in == nil {
-		return nil
-	}
-	out := *in
-	in.DeepCopyInto(&out.ListMeta)
-	if in.Items != nil {
-		out.Items = make([]Workflow, len(in.Items))
-		copy(out.Items, in.Items)
-		for i := range in.Items {
-			in.Items[i].deepCopyInto(&out.Items[i].WorkflowFields)
-		}
-	}
-	return &out
 }
 
 type WorkflowTemplate struct {
