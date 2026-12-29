@@ -10,6 +10,8 @@ import (
 	"aikidoSec.kubernetesAgent/pkg/models"
 )
 
+const sessionTokenHeader = "X-Aikido-Session-Token"
+
 type SBOMController struct {
 	service *sbom.Service
 	logger  *slog.Logger
@@ -23,10 +25,32 @@ func NewSBOMController(logger *slog.Logger, svc *sbom.Service) *SBOMController {
 }
 
 func (c *SBOMController) RegisterRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("PUT /sbom-collector/config", c.GetCollectorConfig)
-	mux.HandleFunc("PUT /sbom-collector/token", c.GetCollectorToken)
+	mux.HandleFunc("PUT /sbom-collector/session-token", c.CreateSessionToken)
+	mux.HandleFunc("GET /sbom-collector/config", c.requireSessionToken(c.GetCollectorConfig))
+	mux.HandleFunc("GET /sbom-collector/token", c.requireSessionToken(c.GetCollectorToken))
 	mux.HandleFunc("GET /sbom-collector/image-status", c.GetImageProcessingStatus)
 	mux.HandleFunc("POST /sbom-collector/image-status", c.SetImageProcessingStatus)
+}
+
+// Mirrors AWS IMDSv2: needing a PUT and then a custom header keeps SSRF from reading the cluster token.
+func (c *SBOMController) requireSessionToken(next http.HandlerFunc) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		if !c.service.IsValidSessionToken(r.Header.Get(sessionTokenHeader)) {
+			http.Error(rw, "missing or invalid session token", http.StatusUnauthorized)
+			return
+		}
+
+		next(rw, r)
+	}
+}
+
+func (c *SBOMController) CreateSessionToken(rw http.ResponseWriter, _ *http.Request) {
+	rw.Header().Set("Content-Type", "application/json")
+
+	if err := json.NewEncoder(rw).Encode(models.CollectorToken{Token: c.service.CreateSessionToken()}); err != nil {
+		http.Error(rw, fmt.Sprintf("error encoding response: %s", err.Error()), http.StatusInternalServerError)
+		return
+	}
 }
 
 func (c *SBOMController) GetCollectorConfig(rw http.ResponseWriter, r *http.Request) {
