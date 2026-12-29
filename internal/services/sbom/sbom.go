@@ -2,6 +2,7 @@ package sbom
 
 import (
 	"context"
+	"crypto/rand"
 	"time"
 
 	"aikidoSec.kubernetesAgent/internal/services/logger"
@@ -13,15 +14,17 @@ import (
 // Service handles the incoming requests for the SBOM controller.
 type Service struct {
 	*models.AgentState
-	logger      *logger.Service
-	imagesCache *imagescache.ImagesCache
+	logger          *logger.Service
+	imagesCache     *imagescache.ImagesCache
+	sessionTokenKey []byte
 }
 
 func NewService(logger *logger.Service, agentState *models.AgentState, cache *imagescache.ImagesCache) *Service {
 	return &Service{
-		AgentState:  agentState,
-		logger:      logger,
-		imagesCache: cache,
+		AgentState:      agentState,
+		logger:          logger,
+		imagesCache:     cache,
+		sessionTokenKey: []byte(rand.Text()),
 	}
 }
 
