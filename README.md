@@ -20,6 +20,19 @@ pre-commit install
 - Watches Kubernetes resources using `controller-runtime` controllers
 - Sends create/update/delete events to the backend
 
+## Releases
+
+Production releases require a manually created annotated `vX.Y.Z` tag pointing to a commit on `main`. After its staging image builds finish, create and push the tag:
+
+```bash
+git tag -a v1.2.3 <commit-on-main> -m "Release v1.2.3"
+git push origin v1.2.3
+```
+
+The production workflow validates the tag, promotes the existing standard and FIPS images for that commit, and publishes a GitHub release. It does not create Git tags. Manual workflow dispatch must target an existing release tag, not a branch.
+
+Release tags are immutable. Fixes are released under a new version.
+
 ---
 
 ## Local Debugging
