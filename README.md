@@ -31,7 +31,7 @@ git push origin v1.2.3
 
 The production workflow validates the tag, promotes the existing standard and FIPS images for that commit, and publishes a GitHub release. It does not create Git tags. Manual workflow dispatch must target an existing release tag, not a branch.
 
-Release-tag creation must be restricted to approved maintainers through a GitHub tag ruleset, without CI-token bypass access. Update and deletion protection alone does not prevent pipelines from creating tags. Do not move release tags; merge fixes to `main` and release a new version.
+Release tags are immutable. Fixes are released under a new version.
 
 ---
 
